@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yaml
+
+scrape_configs:
+  - job_name: pvlogger
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["pvlogger:9999"]
+        labels:
+          source: deye-sg05lp3
+
+  - job_name: node
+    static_configs:
+      - targets: ["localhost:9100"]   # node-exporter runs network_mode: host
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

@@ -1,0 +1,147 @@
+{
+  "uid": "pv-overview",
+  "title": "PV / Battery / Grid — Deye SUN-10K + FLA48230",
+  "tags": ["pv", "deye"],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Inverter state (2 = normal, 3 = alarm, 4 = fault)",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_inverter_run_state" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "orange", "value": null },
+              { "color": "green", "value": 2 },
+              { "color": "red", "value": 3 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2, "type": "stat", "title": "PV now",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "sum(deye_pv_power_w)" }],
+      "fieldConfig": { "defaults": { "unit": "watt", "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }, { "color": "green", "value": 500 }] } } }
+    },
+    {
+      "id": 3, "type": "stat", "title": "Battery SOC",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_battery_soc_percent" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "orange", "value": 20 }, { "color": "green", "value": 50 }] } } }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Battery power (+discharge / -charge)",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_battery_power_w" }],
+      "fieldConfig": { "defaults": { "unit": "watt", "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } } }
+    },
+    {
+      "id": 5, "type": "stat", "title": "Grid (+import / -export)",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_grid_power_w_total" }],
+      "fieldConfig": { "defaults": { "unit": "watt", "thresholds": { "mode": "absolute", "steps": [{ "color": "yellow", "value": null }] } } }
+    },
+    {
+      "id": 6, "type": "stat", "title": "PV today (kWh)",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_pv_energy_kwh_today{string=\"total\"}" }],
+      "fieldConfig": { "defaults": { "unit": "kWh" } }
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "PV power per string (1 h)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_pv_power_w" }],
+      "fieldConfig": { "defaults": { "unit": "watt", "custom": { "fillOpacity": 10 } } }
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Energy flow: battery / grid / load (1 h)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "deye_battery_power_w", "legendFormat": "battery (+discharge)" },
+        { "refId": "B", "expr": "deye_grid_power_w_total", "legendFormat": "grid (+import)" },
+        { "refId": "C", "expr": "deye_load_power_w_total", "legendFormat": "home load" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "watt" } }
+    },
+    {
+      "id": 20, "type": "timeseries", "title": "Battery SOC (%) — 24 h",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "timeRange": { "from": "now-24h" },
+      "targets": [{ "refId": "A", "expr": "deye_battery_soc_percent" }],
+      "fieldConfig": { "defaults": { "unit": "percent" } }
+    },
+    {
+      "id": 21, "type": "timeseries", "title": "Battery V / A",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "timeRange": { "from": "now-24h" },
+      "targets": [
+        { "refId": "A", "expr": "deye_battery_voltage_v", "legendFormat": "voltage" },
+        { "refId": "B", "expr": "deye_battery_current_a", "legendFormat": "current" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "volt" } }
+    },
+    {
+      "id": 22, "type": "timeseries", "title": "Temperatures: battery / inverter DC / AC",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "timeRange": { "from": "now-24h" },
+      "targets": [
+        { "refId": "A", "expr": "deye_battery_temperature_c", "legendFormat": "battery" },
+        { "refId": "B", "expr": "deye_dc_temperature_c", "legendFormat": "inverter DC" },
+        { "refId": "C", "expr": "deye_ac_temperature_c", "legendFormat": "inverter AC" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "celsius" } }
+    },
+    {
+      "id": 30, "type": "timeseries", "title": "Grid voltage L1/L2/L3",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_grid_voltage_v" }],
+      "fieldConfig": { "defaults": { "unit": "volt" } }
+    },
+    {
+      "id": 31, "type": "timeseries", "title": "Grid frequency (Hz) — 49.5–50.5 band",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "deye_grid_frequency_hz" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "hertz",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 49.5 }, { "color": "red", "value": 50.5 }] }
+        }
+      }
+    },
+    {
+      "id": 40, "type": "timeseries", "title": "Logger health: up / errors per cycle",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "pvlogger_up", "legendFormat": "up" },
+        { "refId": "B", "expr": "increase(pvlogger_poll_errors_total[5m])", "legendFormat": "errors/5m" }
+      ]
+    },
+    {
+      "id": 41, "type": "timeseries", "title": "Poll duration per cycle (s)",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "pvlogger_poll_duration_seconds" }]
+    }
+  ]
+}

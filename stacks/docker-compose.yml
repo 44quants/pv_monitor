@@ -1,0 +1,108 @@
+# pv_monitor — local PV telemetry stack.
+#
+#   Deye SUN-10K-SG05LP3 ──RS485 (Modbus RTU)──▶ pvlogger ──▶ Prometheus ──▶ Grafana
+#                                                │  (OTel)   Jaeger◄──────────┤ (traces)
+#                                                └─ ntfy ◄── Grafana alerts
+#
+# All-in-one on the laptop/Pi: one `docker compose up -d` runs everything.
+# pvlogger talks to the inverter on $DEYE_PORT (USB-RS485 /dev/ttyUSB0).
+
+name: pv_monitor
+
+services:
+  # ------------------------------------------------------------------ logger
+  pvlogger:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      DEYE_PORT: ${DEYE_PORT:-/dev/ttyUSB0}
+    command:
+      - --port
+      - ${DEYE_PORT:-/dev/ttyUSB0}
+      - --hot
+      - ${HOT_INTERVAL:-5}
+      - --cold
+      - ${COLD_INTERVAL:-60}
+    depends_on: []
+    restart: unless-stopped
+    devices:
+      - ${DEYE_PORT:-/dev/ttyUSB0}:${DEYE_PORT:-/dev/ttyUSB0}
+    ports:
+      - "127.0.0.1:9999:9999"   # metrics only
+
+  # ------------------------------------------------------------- time series
+  prometheus:
+    image: prom/prometheus:v3
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/data
+      - --storage.tsdb.retention.time=90d          # detailed telemetry: ≥30 d required
+      - --storage.tsdb.retention.keep=deye_.*_kwh_day$   # daily aggregates: forever
+      - --storage.tsdb.retention.keep=deye_.*_soc_day$
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - pvdata:/data
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - pvlogger
+    restart: unless-stopped
+
+  # -------------------------------------------------------------- dashboards
+  grafana:
+    image: grafana/grafana:13
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - pvgrafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------- tracing
+  jaeger:
+    image: jaegertracing/jaeger:2
+    environment:
+      SPAN_STORAGE_TYPE: badger
+      BADGER_EPHEMERAL: "false"
+    volumes:
+      - pvjaeger:/badger
+    ports:
+      - "127.0.0.1:16686:16686"   # UI
+      - "127.0.0.1:4317:4317"     # OTLP gRPC (for --otlp on the host)
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------- push
+  ntfy:
+    image: binwiederhier/ntfy:stable
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+  # ------------------------------------------------------- host observations
+  node-exporter:
+    image: prom/node-exporter:v1.9
+    pid: host
+    network_mode: host
+    volumes:
+      - /:/rootfs:ro
+      - /proc:/host/proc:ro
+    command:
+      - --path.rootfs=/rootfs
+      - --path.procfs=/host/proc
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    restart: unless-stopped
+
+volumes:
+  pvdata:
+  pvgrafana:
+  pvjaeger:

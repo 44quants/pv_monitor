@@ -1,0 +1,141 @@
+"""Poller + MetricStore behavior with an in-memory register fake (no serial)."""
+
+import pytest
+
+from pvlogger.deye_sg05lp3 import HOT, COLD, RegisterDef, Tier, decode_register
+from pvlogger.main import Poller
+from pvlogger.metrics import MetricStore
+from pvlogger.modbus_rtu import BusError
+from pvlogger.tracing import configure_tracing
+
+FAKES = {
+    500: 2,          # run state normal
+    586: 1025,       # +2.5 °C
+    587: 5123,       # 51.23 V
+    588: 78,         # 78 %
+    590: 1500,       # +1500 W
+    591: 29,         # +2.9 A
+    609: 5000,       # 50.00 Hz
+    619: -250,       # -250 W (export)
+    636: 1300,       # W
+    653: 1750,       # W
+    672: 1200,
+    673: 1100,
+    # a cold value
+    676: 315,        # PV1 31.5 V
+}
+
+
+class FakeReader:
+    def __init__(self, values: dict[int, int] | None = None):
+        self.values = dict(values if values is not None else FAKES)
+        self.failures: list[str] = []  # "timeout", "crc", ...
+        self.calls: list[tuple[int, int]] = []
+
+    def read_range(self, start: int, count: int) -> list[int]:
+        self.calls.append((start, count))
+        if self.failures:
+            reason = self.failures.pop(0)
+            raise BusError(reason)
+        return [self.values.get(start + i, 0) for i in range(count)]
+
+
+def make_store() -> MetricStore:
+    return MetricStore.build(HOT + COLD)
+
+
+@pytest.fixture
+def store() -> MetricStore:
+    s = make_store()
+    # exercise the label path once so gauges exist
+    s.set("deye_pv_power_w", (("string", "1"),), 0.0)
+    return s
+
+
+def sample(store: MetricStore, name: str, **labels) -> float | None:
+    return store.registry.get_sample_value(name, labels)
+
+
+def test_hot_cycle_publishes_expected_values(store: MetricStore):
+    reader = FakeReader()
+    poller = Poller(reader, store, configure_tracing(), stale_after_failures=3)
+    assert poller.cycle(Tier.HOT) is True
+    assert sample(store, "deye_pv_power_w", string="1") == 1200
+    assert sample(store, "deye_pv_power_w", string="2") == 1100
+    assert sample(store, "deye_battery_soc_percent") == 78
+    assert sample(store, "deye_battery_power_w") == 1500
+    assert sample(store, "deye_grid_frequency_hz") == 50.0
+    assert sample(store, "deye_grid_power_w_total") == -250
+    assert sample(store, "deye_load_power_w_total") == 1750
+    assert sample(store, "deye_inverter_run_state") == 2
+    assert sample(store, "pvlogger_up",
+                  model="Deye SUN-10K-SG05LP3-EU-SM2", version=pv_version()) == 1
+
+
+def test_cycle_marks_metrics_and_counters(store: MetricStore):
+    reader = FakeReader()
+    poller = Poller(reader, store, configure_tracing())
+    poller.cycle(Tier.HOT)
+    val = store.registry.get_sample_value(
+        "pvlogger_poll_success_total",
+        {"model": "Deye SUN-10K-SG05LP3-EU-SM2", "tier": Tier.HOT},
+    )
+    assert val == 1
+    dur = store.registry.get_sample_value(
+        "pvlogger_poll_duration_seconds",
+        {"model": "Deye SUN-10K-SG05LP3-EU-SM2", "tier": Tier.HOT},
+    )
+    assert dur is not None and dur >= 0
+
+
+def test_failure_path_sets_up_zero_and_counts_reason(store: MetricStore):
+    reader = FakeReader()
+    reader.failures = ["timeout"] * 5
+    poller = Poller(reader, store, configure_tracing(), stale_after_failures=3)
+    assert poller.cycle(Tier.HOT) is False
+    assert sample(store, "pvlogger_up",
+                  model="Deye SUN-10K-SG05LP3-EU-SM2", version=pv_version()) == 0
+    err = store.registry.get_sample_value(
+        "pvlogger_poll_errors_total",
+        {"model": "Deye SUN-10K-SG05LP3-EU-SM2", "tier": Tier.HOT, "reason": "timeout"},
+    )
+    assert err >= 1
+    assert reader.calls, "reader should have been attempted"
+
+
+def test_recovery_restores_up(store: MetricStore):
+    reader = FakeReader()
+    reader.failures = ["timeout", "timeout", "timeout"]
+    poller = Poller(reader, store, configure_tracing(), stale_after_failures=1)
+    poller.cycle(Tier.HOT)
+    assert sample(store, "pvlogger_up", model="Deye SUN-10K-SG05LP3-EU-SM2",
+                  version=pv_version()) == 0
+    poller.cycle(Tier.HOT)
+    assert sample(store, "pvlogger_up", model="Deye SUN-10K-SG05LP3-EU-SM2",
+                  version=pv_version()) == 1
+
+
+def pv_version() -> str:
+    from pvlogger import __version__
+
+    return __version__
+
+
+def test_cold_cycle_publishes_energy_32bit(store: MetricStore):
+    fake = dict(FAKES)
+    # PV lifetime total: 1 234 567.8 kWh
+    kwh = 1_234_567.8
+    units = int(kwh / 0.1)
+    fake[534] = units & 0xFFFF
+    fake[535] = units >> 16
+    reader = FakeReader(fake)
+    poller = Poller(reader, store, configure_tracing())
+    assert poller.cycle(Tier.COLD) is True
+    val = sample(store, "deye_pv_energy_kwh_total")
+    assert val == pytest.approx(kwh, rel=1e-6)
+
+
+def test_empty_tier_cycle_is_noop_success(store: MetricStore):
+    reader = FakeReader({0: 42})
+    poller = Poller(reader, store, configure_tracing())
+    assert poller.cycle(Tier.STARTUP) is True

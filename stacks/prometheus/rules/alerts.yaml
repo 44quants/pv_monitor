@@ -1,0 +1,84 @@
+# Alerts — surfaced in Grafana and pushed to the phone via ntfy
+# (Grafana alerting → ntfy contact point, configured in Provisioning).
+groups:
+  - name: pvlogger
+    rules:
+      - alert: InverterFault
+        expr: deye_inverter_run_state == 4
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Inverter in FAULT state"
+          description: "Check the inverter HMI for the fault code immediately."
+
+      - alert: InverterNotNormal
+        expr: deye_inverter_run_state != 2
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Inverter not in normal state"
+          description: "Run state {{ $value | toFloat }} (0 standby, 1 self-check, 2 normal, 3 alarm)."
+
+      - alert: TelemetryStale
+        expr: pvlogger_up == 0
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "pvlogger lost the inverter bus"
+          description: "Check USB-RS485 link, inverter power, and whether another master is dominating the bus."
+
+      - alert: BatteryLowSOC
+        expr: deye_battery_soc_percent < 20
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Battery SOC low"
+          description: "SOC {{ $value }}% — confirm inverter work-mode settings are what you expect."
+
+      - alert: BatteryOverCurrent
+        expr: abs(deye_battery_current_a) > 180
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Battery current above 180 A"
+          description: "{{ $value }} A — near the FLA48230 150 A continuous / 200 A peak rating."
+
+      - alert: BatteryTempHigh
+        expr: deye_battery_temperature_c > 45
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Battery temperature high"
+          description: "{{ $value }} C."
+
+      - alert: InverterTempHigh
+        expr: deye_dc_temperature_c > 60 or deye_ac_temperature_c > 60
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Inverter temperature high"
+          description: "Check ventilation around the inverter cabinet."
+
+      - alert: GridFrequencyOutOfBand
+        expr: abs(deye_grid_frequency_hz - 50) > 0.5
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Grid frequency out of 49.5–50.5 Hz band"
+          description: "{{ $value }} Hz."
+
+      - alert: DataVolumeLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Data volume low on host root filesystem"
+          description: "Prometheus TSDB may run out of room and start dropping old data."
+
+      - alert: DataVolumeCritical
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 5
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Data volume critical — free space under 5%"
+          description: "Free space or extend the volume now; Prometheus retention will degrade."
