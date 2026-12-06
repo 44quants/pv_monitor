@@ -5,6 +5,22 @@ inverter, Linux setup on the Omarchy laptop, and troubleshooting.
 
 Source: <https://www.waveshare.com/wiki/USB_TO_RS485>
 
+## When the adapter arrives — checklist
+
+```sh
+# 1. permissions (once, then log out/in)
+sudo usermod -aG uucp "$USER"
+# 2. stable device name (once) — udev rule in §3 below -> /dev/deye-rs485
+# 3. wire it: RJ45 "Modbus" port pin 7 -> A+, pin 8 -> B-, pin 3/4 -> GND
+#    (T568B: brown pair = A+/B-, white-green or blue = GND)
+# 4. verify:
+.venv/bin/pvlogger calibrate check --port /dev/deye-rs485
+```
+
+Expected: `device type : 0x0500 … OK` + values matching the HMI screen.
+Details for each step below; if it misbehaves → troubleshooting table at
+the bottom.
+
 ## The adapter
 
 | Spec | Value | Why it matters to us |
