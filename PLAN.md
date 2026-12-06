@@ -124,10 +124,10 @@ time — the alternatives are *switches*, not running in parallel.
 ### Phase 0 — Decisions & environment — **DECIDED (2026-11-29)**
 - **OQ1 Host:** bring-up on the **Omarchy Arch Linux laptop** (has a USB port; same OS as the dev host) — no extra hardware to validate the whole chain. **The Raspberry Pi 5 (8 GB) + SSD order is ON HOLD**: only place it once the laptop setup has proven itself for a few days and we want a dedicated, always-on, low-power host.
 - **OQ2 Deye Cloud:** **test coexistence first** — run our poller alongside the cloud logger for ~1 week (bus-collision watch on both sides, per §6 decision matrix); pull the stick only if we choose full independence later.
-- **OQ3 Alerts:** **Grafana + self-hosted push via ntfy** (ntfy container in the same compose, LAN-only; Grafana's official ntfy plugin as contact point → phone).
+- **OQ3 Alerts:** **self-hosted push via ntfy** (ntfy container in the same compose, LAN-only) — *implementation note (v1.3): delivered as Prometheus → Alertmanager → ntfy webhook, since Prometheus alert rules need an alertmanager to go anywhere; Grafana's ntfy contact point remains an optional alternative path.*
 - **OQ4 Retention:** **two-tier** —
-  - detailed telemetry: **≥ 30 days required → set to 90 days** (`--retention=90d`);
-  - **daily aggregates: never deleted** (`--retention.keep` regex `".*_(kwh|wh|soc_percent)_day$|.*_day$"` — year-over-year comparison forever; a few samples per day, negligible size);
+  - detailed telemetry: **≥ 30 days required → set to 90 days** (`storage.tsdb.retention.time: 90d`);
+  - **daily aggregates: never deleted** — *implementation note (v1.3): Prometheus has no per-series retention (there is no `--retention.keep` flag); the `*_day` recording rules are federated into a second small Prometheus (`prometheus-archive`, retention 10y → year-over-year forever; a few samples per day, negligible size);
   - **low-storage warning:** Grafana alert on `node_filesystem_avail_bytes{mountpoint=~"/boot|/var/data"}` < 10 % of size for 15 min (severity warn) / < 5 % (crit), pushed via ntfy; plus an "estimated days of headroom at current growth rate" panel on the Hardware dashboard.
   - Daily-aggregate recording rules (eval 15 min): `deye_pv_kwh_day`, `deye_batt_charging_kwh_day`, `deye_batt_discharging_kwh_day`, `deye_grid_import_kwh_day`, `deye_grid_export_kwh_day`, `deye_load_kwh_day`, `deye_min_battery_soc_day`, `deye_max_battery_soc_day` (derived from the inverter's daily counters — they reset at midnight, so max-over-the-day = that day's value).
 - OQ5 still on-site: confirm CT/meter wiring at the inverter (Phase 1.4).
@@ -162,7 +162,8 @@ pv_monitor/
 │   ├── modbus_rtu.py    # pyserial/pymodbus transport, retries, CRC/timeout accounting
 │   ├── metrics.py       # prometheus_client registry, Prometheus naming conventions
 │   ├── tracing.py       # OTel SDK: tracer "pvlogger", OTLP export to Jaeger
-│   └── calibrate.py     # CLI: raw dump + decode of any register range, HMI cross-check
+│   ├── sim.py           # fake Deye inverter on a pty (`pvlogger sim`; shared with tests)
+│   └── (calibrate is a main.py subcommand: check / dump <start> <count>)
 ├── stacks/
 │   ├── docker-compose.yml
 │   ├── prometheus/{prometheus.yml, rules/*.yaml}
@@ -188,10 +189,12 @@ pv_monitor/
   no-write guarantee (assert FC03 only in transport mock).
 
 ### Phase 3 — Stack & dashboards (1 day)
-- `docker-compose.yml`: prometheus (v3), grafana, jaeger (v2 all-in-one),
-  node_exporter, ntfy; volumes for all state; sensible defaults.
-- **Prometheus config:** retention `90d` for raw data + `--retention.keep` regex keeping
-  all `*_day` recording-rule series forever (year-over-year comparison); scrape configs;
+- `docker-compose.yml`: prometheus (v3), prometheus-archive (federated `*_day`
+  series, ~forever retention), grafana, jaeger (v2 all-in-one), alertmanager
+  (→ ntfy webhook), node_exporter, ntfy; volumes for all state; sensible defaults.
+- **Prometheus config:** retention `90d` for detailed data; the permanent
+  `*_day` recording-rule series are federated into `prometheus-archive`
+  (retention 10y) for year-over-year comparison; scrape configs;
   **alert rules**:
   inverter_state != normal (warn) / == fault (crit), battery SOC < low setpoint,
   battery temp > 45 °C, inverter DC temp > 60 °C, grid frequency out of 49.5–50.5 Hz,
@@ -200,7 +203,8 @@ pv_monitor/
 - Recording rules: `self_consumption_ratio`, `battery_charge_rate_kw`,
   `net_grid_flow_kw`, and the **permanent `*_kwh_day` / `*(_min|max)_soc_percent_day`
   daily aggregates** (§Phase 0, OQ4).
-- Grafana: provisioning (datasources auto, ntfy contact point), dashboards:
+- Grafana: provisioning (datasources auto — prom, prom-archive, Jaeger;
+  ntfy contact point optional since alerts route via Alertmanager), dashboards:
   **Overview power-flow** (PV → home/battery/grid with live values + daily totals),
   **Battery** (SOC history, charge/discharge, temp, health proxies),
   **Inverter** (state, temps, per-phase grid, frequencies, faults),
@@ -243,7 +247,7 @@ pv_monitor/
 
 | Item | Qty | ~Price (EU) |
 |---|---|---|
-| USB-RS485 adapter (CP2102/FTDI, auto-direction) | 1 | €15–30 |
+| USB-RS485 adapter — **purchased: Waveshare "USB TO RS485"** (FT232RL, auto-direction, 120 Ω onboard; wiring/setup → `docs/USB-RS485.md`) | 1 | €15–30 |
 | CAT5 patch cable (cut, for A/B/GND to RJ45) | 1 | €2 |
 | 120 Ω termination resistors (if bus > 10 m) | 2 | €2 |
 | **Subtotal** | | **≈ €20–34** |
@@ -275,8 +279,9 @@ pv_monitor/
 
 1. **Host:** new Raspberry Pi 5 (8 GB) — see BOM in §5.
 2. **Deye Cloud:** test coexistence alongside for ~1 week; re-decide after seeing bus behaviour.
-3. **Alerts:** Grafana + self-hosted ntfy push.
-4. **Retention:** detail ≥ 30 d (set to 90 d), daily aggregates **permanent**, low-storage warning implemented.
+3. **Alerts:** Prometheus → Alertmanager → self-hosted ntfy push (v1.3).
+4. **Retention:** detail ≥ 30 d (set to 90 d), daily aggregates **permanent** via
+   `prometheus-archive` federation, low-storage warning implemented.
 5. **Metering:** CT/meter presence to be confirmed on site during Phase 1.
 
 ## 8. Sources
