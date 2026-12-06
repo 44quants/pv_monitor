@@ -2,9 +2,10 @@
 
 Conventions:
   * Every inverter metric is namespaced with the ``deye_`` prefix so it cannot
-    collide with other exporters scraped on the same host.
-  * A constant ``model`` label is attached to every inverter series (dashboards
-    can filter on it; future multi-inverter setups stay safe).
+    collide with other exporters scraped on the same host. Inverter series only
+    carry the labels declared in the map (``string``, ``phase``); the constant
+    ``model``/``version``/``serial`` identity lives on ``pvlogger_up`` and
+    ``pvlogger_inverter_info`` — the Prometheus way of attaching const labels.
   * Counters coming from the inverter that reset (daily energy) or could ever
     reset (firmware) are exposed as **gauges**; Prometheus counters must be
     monotonic and an inverter reset would corrupt rate() math. Lifetime totals
@@ -44,6 +45,7 @@ class MetricStore:
     poll_errors_total: Counter
     poll_duration_seconds: Gauge
     inverter_info: Gauge
+    _up: float = 0.0
 
     @classmethod
     def build(cls, defs: list[RegisterDef]) -> "MetricStore":
@@ -98,7 +100,7 @@ class MetricStore:
         )
         for tier in (Tier.HOT, Tier.COLD, Tier.STARTUP):
             for reason in ("timeout", "crc", "modbus", "exception_response",
-                           "no_response", "io", "error"):
+                           "no_response", "connect", "bad_address", "io", "error"):
                 errors.labels(model=MODEL, tier=tier, reason=reason)
         duration = Gauge(
             "pvlogger_poll_duration_seconds",
@@ -138,17 +140,34 @@ class MetricStore:
         self.poll_success_total.labels(model=MODEL, tier=tier).inc()
         self.poll_duration_seconds.labels(model=MODEL, tier=tier).set(duration_s)
         self.last_success_ts.labels(model=MODEL, version=__version__).set(time.time())
-        self.up.labels(model=MODEL, version=__version__).set(1)
 
     def note_error(self, tier: str, reason: str) -> None:
         self.poll_errors_total.labels(model=MODEL, tier=tier, reason=reason).inc()
 
+    def set_up(self, value: float) -> None:
+        self._up = value
+        self.up.labels(model=MODEL, version=__version__).set(value)
+
     def set_stale(self) -> None:
-        self.up.labels(model=MODEL, version=__version__).set(0)
+        self.set_up(0)
+
+    @property
+    def up_value(self) -> float:
+        return self._up
+
+    @property
+    def last_success(self) -> float | None:
+        return self.registry.get_sample_value(
+            "pvlogger_last_poll_success_timestamp_seconds",
+            {"model": MODEL, "version": __version__},
+        )
 
     def set_serial(self, serial: str) -> None:
-        # (can't un-set labels, so keep the unknown one; the labeled sample wins
-        # for dashboards once `serial` is the real value)
+        # once the real serial is read, retire the placeholder series
+        if serial != "unknown":
+            self.inverter_info.labels(
+                model=MODEL, version=__version__, serial="unknown"
+            ).set(0)
         self.inverter_info.labels(model=MODEL, version=__version__, serial=serial).set(1)
 
     def render(self) -> bytes:

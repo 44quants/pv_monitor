@@ -3,8 +3,10 @@
 Usage:
   pvlogger serve --port /dev/ttyUSB0 [--slave 1] [--hot 5] [--cold 60]
                   [--metrics-port 9999] [--otlp http://jaeger:4317]
+  pvlogger serve --port /dev/ttyUSB0 --once   # one pass, print /metrics, exit
   pvlogger calibrate --port /dev/ttyUSB0 check
   pvlogger calibrate --port /dev/ttyUSB0 dump 0 64
+  pvlogger sim                                # fake inverter on a pty (demo/tests)
 """
 
 from __future__ import annotations
@@ -12,7 +14,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import signal
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,20 +60,19 @@ class Poller:
         self._reader = reader
         self._store = store
         self._tracer = tracer
-        self._tiers: dict[str, tuple[list[ReadRange], dict[int, list[int]]]] = {}
-        for tier in (Tier.HOT, Tier.COLD):
-            blocks = plan_blocks(tier)
-            self._tiers[tier] = (blocks, {b.start: b.count for b in blocks})
+        self._tiers: dict[str, list[ReadRange]] = {
+            tier: plan_blocks(tier) for tier in (Tier.HOT, Tier.COLD)
+        }
         self._hot_interval = hot_interval
         self._cold_interval = cold_interval
         self._startup_interval = startup_interval
         self._stale_after = stale_after_failures
-        self._consecutive_failures = 0
-        self._support_read = getattr(reader, "reconnect", None)
+        self._consec: dict[str, int] = {Tier.HOT: 0, Tier.COLD: 0}
+        self._reconnect = getattr(reader, "reconnect", None)
 
     # -- one tier ----------------------------------------------------------
     def cycle(self, tier: str) -> bool:
-        blocks, _ = self._tiers.get(tier, ([], {}))
+        blocks = self._tiers.get(tier, [])
         t0 = time.monotonic()
         ok = True
         with self._tracer.start_as_current_span(
@@ -88,25 +91,40 @@ class Poller:
                     try:
                         words = self._reader.read_range(b.start, b.count)
                     except BusError as exc:
-                        ok = False
-                        self._store.note_error(tier, exc.reason)
-                        read_span.set_attribute("pvlogger.error", exc.reason)
-                        log.warning("%s: read(%d,%d) failed: %s", tier, b.start, b.count, exc)
+                        reason = exc.reason
+                    except Exception as exc:  # noqa: BLE001 — never let one bad
+                        reason = "error"      # read kill the whole loop
+                        log.exception("%s: read(%d,%d) unexpected failure",
+                                      tier, b.start, b.count)
+                    else:
+                        self._publish(tier, b, words)
                         continue
-                self._publish(tier, b, words)
+                    ok = False
+                    self._store.note_error(tier, reason)
+                    read_span.set_attribute("pvlogger.error", reason)
+                    log.warning("%s: read(%d,%d) failed: %s", tier, b.start, b.count,
+                                reason)
         span.set_attribute("pvlogger.ok", ok)
+        self._consec[tier] = 0 if ok else self._consec.get(tier, 0) + 1
         if ok:
-            self._consecutive_failures = 0
             self._store.note_success(tier, time.monotonic() - t0)
-        else:
-            self._consecutive_failures += 1
-            if self._consecutive_failures >= self._stale_after:
-                self._store.set_stale()
-                if self._support_read:
-                    try:
-                        self._support_read()
-                    except Exception as exc:  # noqa: BLE001 — log & keep trying
-                        log.error("reconnect failed: %r", exc)
+        # pvlogger_up is 0 whenever ANY tier has hit the stale threshold —
+        # a healthy hot tier must not mask a dead cold tier. A below-threshold
+        # failure alone never flips the flag in either direction.
+        if any(c >= self._stale_after for c in self._consec.values()):
+            self._store.set_up(0.0)
+        elif ok:
+            self._store.set_up(1.0)
+        # reconnect on entering stale, then periodically while it stays dead
+        if (
+            self._consec.get(tier, 0) >= self._stale_after
+            and self._consec[tier] % self._stale_after == 0
+            and self._reconnect
+        ):
+            try:
+                self._reconnect()
+            except Exception as exc:  # noqa: BLE001 — log & keep trying
+                log.error("reconnect failed: %r", exc)
         return ok
 
     def _publish(self, tier: str, block: ReadRange, words: list[int]) -> None:
@@ -128,31 +146,49 @@ class Poller:
 
     # -- serial (STARTUP) ---------------------------------------------------
     def read_serial(self) -> bool:
-        try:
-            words = self._reader.read_range(SERIAL_ADDRESS, SERIAL_WORDS)
-        except BusError as exc:
-            # identity is best-effort; do not flip `up` for it
-            self._store.note_error(Tier.STARTUP, exc.reason)
-            return False
-        payload = b"".join(w.to_bytes(2, "big") for w in words)
-        serial = payload.decode("ascii", "replace").strip("\x00 \t").strip() or "unknown"
-        self._store.set_serial(serial)
-        log.info("inverter serial: %s", serial)
-        # opportunistically validate family id
-        try:
-            dev = self._reader.read_range(0, 1)
-            self._store.set(
-                "deye_inverter_device_type", (), int(dev[0])
-            )
-            if int(dev[0]) != EXPECTED_DEVICE_TYPE:
-                log.warning(
-                    "device type 0x%04X differs from expected 0x%04X — "
-                    "register map may not fit this firmware; verify with `pvlogger calibrate check`",
-                    int(dev[0]), EXPECTED_DEVICE_TYPE,
-                )
-        except BusError as exc:
-            log.debug("device-type read failed: %s", exc)
-        return True
+        t0 = time.monotonic()
+        with self._tracer.start_as_current_span(
+            "deye.poll.startup", attributes={"pvlogger.tier": Tier.STARTUP}
+        ) as span:
+            try:
+                words = self._reader.read_range(SERIAL_ADDRESS, SERIAL_WORDS)
+            except BusError as exc:
+                # identity is best-effort; do not flip `up` for it
+                self._store.note_error(Tier.STARTUP, exc.reason)
+                span.set_attribute("pvlogger.error", exc.reason)
+                return False
+            except Exception:  # noqa: BLE001
+                self._store.note_error(Tier.STARTUP, "error")
+                span.set_attribute("pvlogger.error", "error")
+                log.exception("serial read failed unexpectedly")
+                return False
+            payload = b"".join(w.to_bytes(2, "big") for w in words)
+            serial = payload.decode("ascii", "replace").strip("\x00 \t").strip() or "unknown"
+            self._store.set_serial(serial)
+            log.info("inverter serial: %s", serial)
+            # opportunistically validate family id
+            try:
+                dev = self._reader.read_range(0, 1)
+                self._store.set("deye_inverter_device_type", (), int(dev[0]))
+                if int(dev[0]) != EXPECTED_DEVICE_TYPE:
+                    log.warning(
+                        "device type 0x%04X differs from expected 0x%04X — "
+                        "register map may not fit this firmware; "
+                        "verify with `pvlogger calibrate check`",
+                        int(dev[0]), EXPECTED_DEVICE_TYPE,
+                    )
+            except BusError as exc:
+                log.debug("device-type read failed: %s", exc)
+            self._store.note_success(Tier.STARTUP, time.monotonic() - t0)
+            return True
+
+    # -- one-shot ------------------------------------------------------------
+    def run_once(self) -> bool:
+        """Serial + one hot + one cold pass. Used by `serve --once` smoke runs."""
+        self.read_serial()
+        ok = self.cycle(Tier.HOT)
+        ok = self.cycle(Tier.COLD) and ok
+        return ok
 
     # -- loop ----------------------------------------------------------------
     def run_forever(self) -> None:
@@ -161,7 +197,8 @@ class Poller:
             self._hot_interval, self._cold_interval, self._startup_interval,
         )
         self.read_serial()
-        next_hot = next_cold = next_startup = time.monotonic()
+        next_hot = next_cold = time.monotonic()
+        next_startup = time.monotonic() + self._startup_interval
         while not STOP.is_set():
             now = time.monotonic()
             if now >= next_hot:
@@ -181,12 +218,21 @@ class Poller:
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 — http.server API
+        store: MetricStore = self.server.store  # type: ignore[attr-defined]
         if self.path == "/metrics":
-            body = self.server.store.render()  # type: ignore[attr-defined]
-            self._reply(200, self.server.store.content_type(), body)  # type: ignore[attr-defined]
+            self._reply(200, store.content_type(), store.render())
         elif self.path == "/healthz":
+            last = store.last_success
             body = json.dumps(
-                {"ok": not STOP.is_set(), "version": __version__, "inverter": MODEL}
+                {
+                    "ok": not STOP.is_set(),
+                    "version": __version__,
+                    "inverter": MODEL,
+                    "telemetry_up": bool(store.up_value),
+                    "last_poll_success_age_s": (
+                        round(time.time() - last, 1) if last is not None else None
+                    ),
+                }
             ).encode()
             self._reply(200, "application/json", body)
         else:
@@ -203,8 +249,8 @@ class _Handler(BaseHTTPRequestHandler):
         log.debug("http: %s", args[0] if args else "")
 
 
-def serve_metrics(port: int, store: MetricStore) -> ThreadingHTTPServer:
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), _Handler)
+def serve_metrics(host: str, port: int, store: MetricStore) -> ThreadingHTTPServer:
+    httpd = ThreadingHTTPServer((host, port), _Handler)
     httpd.store = store  # type: ignore[attr-defined]
     threading.Thread(target=httpd.serve_forever, name="metrics-http", daemon=True).start()
     return httpd
@@ -215,7 +261,9 @@ def serve_metrics(port: int, store: MetricStore) -> ThreadingHTTPServer:
 def _cmd_serve(args: argparse.Namespace) -> int:
     store = MetricStore.build(definitions_for(Tier.HOT) + definitions_for(Tier.COLD))
     tracer = configure_tracing(args.otlp)
-    with ModbusRtuReader(
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: STOP.set())
+    reader = ModbusRtuReader(
         args.port,
         slave_id=args.slave,
         baudrate=args.baudrate,
@@ -223,7 +271,18 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         stopbits=args.stopbits,
         timeout_s=args.timeout,
         pdu_offset=args.pdu_offset,
-    ) as reader:
+        local_echo=args.local_echo,
+    )
+    try:
+        # keep retrying the serial port — the dongle may appear late (udev)
+        while True:
+            try:
+                reader.connect()
+                break
+            except BusError as exc:
+                log.error("%s — retrying in 5 s", exc)
+                if STOP.wait(5.0):
+                    return 2
         poller = Poller(
             reader,
             store,
@@ -232,37 +291,42 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             cold_interval=args.cold,
             startup_interval=args.startup,
         )
-        httpd = serve_metrics(args.metrics_port, store)
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, lambda *_: STOP.set())
+        httpd = serve_metrics(args.metrics_host, args.metrics_port, store)
         try:
+            if args.once:
+                ok = poller.run_once()
+                sys.stdout.write(store.render().decode())
+                return 0 if ok else 1
             poller.run_forever()
         finally:
             httpd.shutdown()
-            shutdown_tracing()
+            httpd.server_close()
+    finally:
+        reader.close()
+        shutdown_tracing()
     return 0
 
 
 def _print_words(reader: Reader, start: int, count: int) -> None:
     words = reader.read_range(start, count)
-    table = {(d.address, d.count): d for d in (
-        *definitions_for(Tier.HOT), *definitions_for(Tier.COLD)
-    )}
+    table = {
+        d.address: d
+        for d in (*definitions_for(Tier.HOT), *definitions_for(Tier.COLD))
+    }
     print(f"{'addr':>6}  {'hex':>10}  {'dec':>12}  decoded")
-    for i, w in enumerate(words):
-        addr = start + i
+    i = 0
+    while i < len(words):
+        addr, w = start + i, words[i]
         decoded = ""
-        for (da, dc), d in table.items():
-            if da == addr:
-                try:
-                    decoded = decode_register(words[addr - start : addr - start + dc], d)
-                    decoded = f"{decoded:g}  [{d.metric}]"
-                except Exception:  # noqa: BLE001
-                    pass
-                if d.count == 2:
-                    i += 1  # swallow the high word of a 32-bit value
-                break
+        d = table.get(addr)
+        if d is not None:
+            try:
+                decoded = f"{decode_register(words[i : i + d.count], d):g}  [{d.metric}]"
+            except Exception:  # noqa: BLE001 — window may cut a 32-bit def short
+                pass
+            i += d.count - 1  # swallow trailing word(s) of a 32-bit value
         print(f"{addr:>6}  0x{w:04X}      {w:>12d}  {decoded}")
+        i += 1
 
 
 def _cmd_calibrate(args: argparse.Namespace) -> int:
@@ -274,6 +338,7 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
         stopbits=args.stopbits,
         timeout_s=args.timeout,
         pdu_offset=args.pdu_offset,
+        local_echo=args.local_echo,
     ) as reader:
         if args.mode == "dump":
             _print_words(reader, args.start, args.count)
@@ -323,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--timeout", type=float, default=1.0, help="modbus response timeout (s)")
         sp.add_argument("--pdu-offset", type=int, default=0,
                         help="add to every PDU address if the firmware is off-by-one (do not guess)")
+        sp.add_argument("--local-echo", action="store_true",
+                        help="USB-RS485 adapter echoes transmitted bytes back (try if "
+                             "every frame fails CRC while the RXD LED blinks)")
 
     s = sub.add_parser("serve", help="run the poller (default)")
     common(s)
@@ -330,8 +398,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--cold", type=float, default=60.0, help="cold-tier interval seconds")
     s.add_argument("--startup", type=float, default=86400.0, help="serial/info re-read interval seconds")
     s.add_argument("--metrics-port", type=int, default=9999)
-    s.add_argument("--otlp", default=None,
-                   help="OTLP gRPC endpoint for traces, e.g. http://jaeger:4317")
+    s.add_argument("--metrics-host", default="0.0.0.0",
+                   help="bind address for /metrics + /healthz (0.0.0.0 needed in docker)")
+    s.add_argument("--otlp", default=os.environ.get("OTLP_ENDPOINT"),
+                   help="OTLP gRPC endpoint for traces, e.g. http://jaeger:4317 "
+                        "(env: OTLP_ENDPOINT)")
+    s.add_argument("--once", action="store_true",
+                   help="run one serial+hot+cold pass, print the /metrics body, exit "
+                        "(0 ok / 1 failed) — smoke test without a daemon")
 
     c = sub.add_parser("calibrate", help="HMI cross-check / raw register dump")
     common(c)
@@ -339,15 +413,28 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("start", nargs="?", type=int, default=0, help="dump: PDU start")
     c.add_argument("count", nargs="?", type=int, default=16, help="dump: number of registers")
 
+    si = sub.add_parser(
+        "sim",
+        help="run a fake Deye inverter on a pty — demo/test the whole pipeline "
+             "with no hardware (then `serve --port <printed path>`)",
+    )
+    si.add_argument("--slave", type=int, default=1)
+    si.add_argument("--static", action="store_true",
+                    help="freeze the demo registers (no sun-curve animation)")
+
     args = p.parse_args(argv)
     logging.basicConfig(level=args.log_level.upper(),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if args.cmd == "calibrate" or args.cmd is None:
-        if args.cmd == "calibrate":
-            return _cmd_calibrate(args)
-        p.print_help()
-        return 2
-    return _cmd_serve(args)
+    if args.cmd == "serve":
+        return _cmd_serve(args)
+    if args.cmd == "calibrate":
+        return _cmd_calibrate(args)
+    if args.cmd == "sim":
+        from .sim import run_sim
+
+        return run_sim(slave_id=args.slave, static=args.static)
+    p.print_help()
+    return 2
 
 
 if __name__ == "__main__":

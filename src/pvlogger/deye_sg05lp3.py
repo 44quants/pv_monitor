@@ -150,7 +150,8 @@ COLD: list[RegisterDef] = [
     _r("deye_grid_import_energy_kwh_today", 520, tier=Tier.COLD, scale=0.1, unit="kWh"),
     _r("deye_grid_export_energy_kwh_today", 521, tier=Tier.COLD, scale=0.1, unit="kWH"),
     _r("deye_load_energy_kwh_today", 526, tier=Tier.COLD, scale=0.1, unit="kWh"),
-    _r("deye_grid_generation_energy_kwh_today", 501, tier=Tier.COLD, scale=0.1, unit="kWh", signed=True),
+    _r("deye_production_energy_kwh_today", 501, tier=Tier.COLD, scale=0.1, unit="kWh",
+       description="inverter-reported daily energy production (mirrors PV today)"),
     # lifetime energy totals — 32-bit, low word first
     _r("deye_pv_energy_kwh_total", 534, tier=Tier.COLD, count=2, scale=0.1, unit="kWh"),
     _r("deye_battery_charge_energy_kwh_total", 516, tier=Tier.COLD, count=2, scale=0.1, unit="kWh"),
@@ -184,7 +185,8 @@ SERIAL_ADDRESS = 3
 SERIAL_WORDS = 5
 
 
-BLOCK_MAX_SPAN = 24  # keep each RTU request short (modbusmanager.com guidance)
+BLOCK_MAX_GAP = 4    # bridge holes of at most this many registers inside one request
+BLOCK_MAX_LEN = 30   # keep each RTU request short (modbusmanager.com guidance)
 
 
 @dataclass(frozen=True)
@@ -193,11 +195,18 @@ class ReadRange:
     count: int
 
 
-def plan_blocks(tier: str, max_span: int = BLOCK_MAX_SPAN) -> list[ReadRange]:
-    """Merge a tier's registers into the fewest contiguous RTU reads.
+def plan_blocks(
+    tier: str,
+    max_gap: int = BLOCK_MAX_GAP,
+    max_len: int = BLOCK_MAX_LEN,
+) -> list[ReadRange]:
+    """Merge a tier's registers into the fewest safe contiguous RTU reads.
 
-    A register joins the open range if its start is at most `max_span` above the
-    range start (Deye bus: keep requests short; ~16–20 registers is the comfort zone).
+    A register joins the open range only if the *gap* before it is at most
+    `max_gap` registers and the merged range stays within `max_len`. Holes in
+    the Deye map return garbage/zeros but every wasted word is bus time, and a
+    block that reaches far past its last real register risks an
+    illegal-data-address response on stricter firmware.
     """
     defs = sorted(
         (r for r in ALL if r.tier == tier),
@@ -206,7 +215,11 @@ def plan_blocks(tier: str, max_span: int = BLOCK_MAX_SPAN) -> list[ReadRange]:
     spans: list[list[int]] = []  # [start, end_exclusive]
     for d in defs:
         end = d.address + d.count
-        if spans and d.address - spans[-1][0] <= max_span:
+        if (
+            spans
+            and d.address - spans[-1][1] <= max_gap
+            and end - spans[-1][0] <= max_len
+        ):
             spans[-1][1] = max(spans[-1][1], end)
         else:
             spans.append([d.address, end])

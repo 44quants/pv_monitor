@@ -10,7 +10,7 @@ import sys
 import time
 import urllib.request
 
-from tests.fake_slave import FakeSlave
+from pvlogger.sim import SimSlave
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 19942
@@ -57,7 +57,7 @@ def _wait_for(predicate, deadline_s: float = 20.0):
 
 
 def test_serve_end_to_end():
-    slave = FakeSlave(registers=REGISTERS)
+    slave = SimSlave(registers=REGISTERS)
     proc = subprocess.Popen(
         [sys.executable, "-m", "pvlogger", "serve",
          "--port", slave.device,
@@ -66,7 +66,13 @@ def test_serve_end_to_end():
         cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     try:
-        body = _wait_for(lambda b: "deye_battery_soc_percent" in b)
+        # wait for the COLD tier too — hot metrics appear first and the
+        # assertions below cover both tiers. A bare name match is NOT enough:
+        # # HELP/# TYPE lines exist before the tier has set a sample, so check
+        # for a line that starts with the metric name (a real sample line).
+        body = _wait_for(lambda b: "deye_battery_soc_percent" in b
+                         and any(ln.startswith("deye_pv_energy_kwh_total ")
+                                 for ln in b.splitlines()))
         assert 'deye_pv_power_w{string="1"} 1200.0' in body or \
                'deye_pv_power_w{string="1"} 1200' in body
         assert "deye_battery_soc_percent 78.0" in body or \
@@ -94,7 +100,7 @@ def test_serve_end_to_end():
 
 
 def test_calibrate_check_against_fake_inverter():
-    slave = FakeSlave(registers=REGISTERS)
+    slave = SimSlave(registers=REGISTERS)
     try:
         r = subprocess.run(
             [sys.executable, "-m", "pvlogger", "calibrate", "--port", slave.device, "check"],
@@ -113,7 +119,7 @@ def test_calibrate_check_against_fake_inverter():
 
 
 def test_healthz_endpoint():
-    slave = FakeSlave(registers=REGISTERS)
+    slave = SimSlave(registers=REGISTERS)
     proc = subprocess.Popen(
         [sys.executable, "-m", "pvlogger", "serve",
          "--port", slave.device, "--hot", "300", "--cold", "300",
@@ -126,7 +132,10 @@ def test_healthz_endpoint():
         while time.time() < deadline:
             try:
                 with urllib.request.urlopen(URL + "/healthz", timeout=1) as r:
-                    assert b'"ok": true' in r.read()
+                    body = r.read()
+                    assert b'"ok": true' in body
+                    assert b'"telemetry_up": true' in body
+                    assert b'"last_poll_success_age_s"' in body
                     ok = True
                     break
             except Exception:  # noqa: BLE001
@@ -138,4 +147,58 @@ def test_healthz_endpoint():
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+        slave.close()
+
+
+def test_serve_once_smoke():
+    """`serve --once`: serial+hot+cold pass, prints the /metrics body, exit 0."""
+    slave = SimSlave(registers=REGISTERS)
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "pvlogger", "serve",
+             "--port", slave.device, "--once",
+             "--metrics-port", str(PORT)],
+            cwd=REPO, capture_output=True, text=True, timeout=60,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "deye_battery_soc_percent 78" in r.stdout
+        assert 'serial="Deye123456"' in r.stdout
+        assert "pvlogger_up" in r.stdout
+    finally:
+        slave.close()
+
+
+def test_calibrate_dump_marks_mapped_registers():
+    slave = SimSlave(registers=REGISTERS)
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "pvlogger", "calibrate",
+             "--port", slave.device, "dump", "586", "6"],
+            cwd=REPO, capture_output=True, text=True, timeout=30,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        # 587 battery voltage 51.23 V and 588 SOC must be annotated
+        assert "deye_battery_voltage_v" in r.stdout
+        assert "deye_battery_soc_percent" in r.stdout
+        assert "586" in r.stdout and "0x0401" in r.stdout  # 1025 raw
+    finally:
+        slave.close()
+
+
+def test_calibrate_dump_swallows_32bit_high_word():
+    """Regression: the old dump printed a phantom row for the high word of a
+    32-bit register (the `i += 1` inside a for-loop did nothing)."""
+    slave = SimSlave(registers={534: 17, 535: 10})
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "pvlogger", "calibrate",
+             "--port", slave.device, "dump", "534", "4"],
+            cwd=REPO, capture_output=True, text=True, timeout=30,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip().startswith("5")]
+        # 534 decoded + 536/537 raw — register 535 must NOT get its own row
+        assert [ln[:6].strip() for ln in lines] == ["534", "536", "537"]
+        assert "65537.7" in r.stdout
+    finally:
         slave.close()

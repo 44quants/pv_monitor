@@ -72,6 +72,7 @@ class ModbusRtuReader:
         retries: int = 2,
         retry_backoff_s: float = 0.05,
         pdu_offset: int = 0,
+        local_echo: bool = False,
     ) -> None:
         if parity not in ("N", "E", "O"):
             raise ValueError(f"parity must be N/E/O, got {parity!r}")
@@ -88,6 +89,7 @@ class ModbusRtuReader:
             stopbits=stopbits,
             timeout=timeout_s,
             retries=0,  # retry budget is ours (see read_range)
+            handle_local_echo=local_echo,  # some auto-direction adapters echo TX
         )
 
     # -- lifecycle ---------------------------------------------------------
@@ -99,7 +101,11 @@ class ModbusRtuReader:
         self.close()
 
     def connect(self) -> None:
-        if not self._client.connect():
+        try:
+            ok = self._client.connect()
+        except OSError as exc:  # pyserial raises SerialException (an OSError)
+            raise BusError("connect", f"{self._port}: {exc}") from exc
+        if not ok:
             raise BusError("connect", f"could not open {self._port}")
         log.info("connected to %s (slave %d)", self._port, self._slave_id)
 

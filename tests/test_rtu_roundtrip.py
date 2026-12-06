@@ -7,30 +7,30 @@ and Modbus-exception-response paths — all without hardware.
 import pytest
 
 from pvlogger.modbus_rtu import BusError, ModbusRtuReader
-from tests.fake_slave import FakeSlave
+from pvlogger.sim import SimSlave
 
 
 def test_read_roundtrip():
-    with FakeSlave(registers={500: 2, 501: 7}) as slave:
+    with SimSlave(registers={500: 2, 501: 7}) as slave:
         with ModbusRtuReader(slave.device, timeout_s=1.0) as reader:
             assert reader.read_range(500, 2) == [2, 7]
             assert slave.requests[-1] == (500, 2), "slave saw PDU address, unmodified"
 
 
 def test_absent_registers_read_zero():
-    with FakeSlave() as slave:
+    with SimSlave() as slave:
         with ModbusRtuReader(slave.device, timeout_s=1.0) as reader:
             assert reader.read_range(10, 3) == [0, 0, 0]
 
 
 def test_32bit_read():
-    with FakeSlave(registers={534: 17, 535: 10}) as slave:
+    with SimSlave(registers={534: 17, 535: 10}) as slave:
         with ModbusRtuReader(slave.device, timeout_s=1.0) as reader:
             assert reader.read_range(534, 2) == [17, 10]
 
 
 def test_silent_range_yields_buserror_timeout():
-    with FakeSlave(silent_ranges={(200, 1)}) as slave:
+    with SimSlave(silent_ranges={(200, 1)}) as slave:
         with ModbusRtuReader(slave.device, timeout_s=0.4, retries=1) as reader:
             with pytest.raises(BusError) as ei:
                 reader.read_range(200, 1)
@@ -38,7 +38,7 @@ def test_silent_range_yields_buserror_timeout():
 
 
 def test_exception_response_yields_buserror():
-    with FakeSlave(exceptions={(300, 1): 0x02}) as slave:
+    with SimSlave(exceptions={(300, 1): 0x02}) as slave:
         with ModbusRtuReader(slave.device, timeout_s=1.0, retries=1) as reader:
             with pytest.raises(BusError) as ei:
                 reader.read_range(300, 1)

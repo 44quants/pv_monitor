@@ -3,9 +3,10 @@ self-consistent (no colliding addresses, no metric/label key collisions, blocks
 cover exactly what they should)."""
 
 from pvlogger.deye_sg05lp3 import (
+    BLOCK_MAX_GAP,
+    BLOCK_MAX_LEN,
     COLD,
     HOT,
-    RegisterDef,
     ALL,
     Tier,
     definitions_for,
@@ -86,8 +87,42 @@ def test_plan_blocks_no_overlap():
 
 def test_hot_blocks_are_few_and_short():
     blocks = plan_blocks(Tier.HOT)
-    assert len(blocks) <= 6
-    assert all(b.count <= 32 for b in blocks)
+    assert len(blocks) <= 8
+    assert all(b.count <= BLOCK_MAX_LEN for b in blocks)
+
+
+def test_blocks_bridge_only_small_gaps():
+    """A block may read *through* a hole of at most BLOCK_MAX_GAP registers —
+    but never ends far past the last needed register nor jumps large holes."""
+    for tier in (Tier.HOT, Tier.COLD):
+        defs = definitions_for(tier)
+        for b in plan_blocks(tier):
+            covered = sorted(
+                (d for d in defs if b.start <= d.address < b.start + b.count),
+                key=lambda d: d.address,
+            )
+            assert covered, f"{tier}: empty block {b}"
+            # block boundaries hug real registers
+            assert b.start == covered[0].address
+            last_end = max(d.address + d.count for d in covered)
+            assert b.start + b.count == last_end
+            # internal holes (prev def end → next def start) are small
+            prev_end = covered[0].address + covered[0].count
+            for d in covered[1:]:
+                assert d.address - prev_end <= BLOCK_MAX_GAP, (
+                    f"{tier}: block {b} jumps a "
+                    f"{d.address - prev_end}-register hole at {prev_end}"
+                )
+                prev_end = max(prev_end, d.address + d.count)
+
+
+def test_plan_blocks_custom_gap():
+    """max_gap=0 (pure contiguity) merges less; a huge gap merges more."""
+    for tier in (Tier.HOT, Tier.COLD):
+        strict = plan_blocks(tier, max_gap=0)
+        loose = plan_blocks(tier, max_gap=10_000, max_len=125)
+        assert len(strict) >= len(plan_blocks(tier))
+        assert len(loose) <= len(strict)
 
 
 def test_no_writable_register_ranges_present():
@@ -96,8 +131,7 @@ def test_no_writable_register_ranges_present():
                  143, 145, 146, *range(148, 178), *range(98, 104), 340, 77}
     # ...except the *read-only mirror* we deliberately keep: 108,109,111,142,143
     mirror = {108, 109, 111, 142, 143}
-    allowed_dangerous = dangerous & mirror
     for d in ALL:
-        assert d.address not in (dangerous - {108, 109, 111, 142, 143}), (
+        assert d.address not in (dangerous - mirror), (
             f"map contains a known control register: {d}"
         )
