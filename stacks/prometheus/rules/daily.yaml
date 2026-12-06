@@ -1,4 +1,5 @@
-# Daily aggregates — kept FOREVER (see --storage.tsdb.retention.keep).
+# Daily aggregates — federated into prometheus-archive and kept ~forever
+# (Prometheus has no per-series retention; see prometheus-archive.yml).
 #
 # These are the series behind year-over-year comparison (PLAN.md OQ4). The
 # inverter's "today" counters reset at midnight, so the last sample of each

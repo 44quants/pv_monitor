@@ -2,8 +2,21 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# v3-style retention: detailed telemetry kept 90 days (PLAN.md OQ4 requires
+# ≥30d). The permanent `*_day` aggregates live in prometheus-archive — there is
+# no per-series retention in Prometheus, so they are federated there.
+storage:
+  tsdb:
+    retention:
+      time: 90d
+
 rule_files:
   - /etc/prometheus/rules/*.yaml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
   - job_name: pvlogger
@@ -15,7 +28,9 @@ scrape_configs:
 
   - job_name: node
     static_configs:
-      - targets: ["localhost:9100"]   # node-exporter runs network_mode: host
+      # node-exporter runs with network_mode: host → reachable via the
+      # docker bridge gateway (see extra_hosts in docker-compose.yml)
+      - targets: ["host.docker.internal:9100"]
 
   - job_name: prometheus
     static_configs:

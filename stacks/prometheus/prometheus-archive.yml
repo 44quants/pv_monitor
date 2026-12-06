@@ -1,0 +1,25 @@
+# prometheus-archive — permanent store for the daily aggregates.
+#
+# The main Prometheus drops series after 90d; the `*_day` recording rules are
+# what power year-over-year panels (PLAN.md OQ4), so they are federated here and
+# kept ~forever (a handful of series — storage cost is negligible).
+
+global:
+  scrape_interval: 60s        # daily rules eval every 15 min; 60 s is ample
+  evaluation_interval: 60s
+
+storage:
+  tsdb:
+    retention:
+      time: 10y               # effectively permanent; ~9 series × 96 pts/day
+
+scrape_configs:
+  - job_name: daily-federation
+    metrics_path: /federate
+    honor_labels: true        # keep the recorded names as-is (no exported_* prefix)
+    honor_timestamps: true    # keep the recording-rule timestamps
+    params:
+      "match[]":
+        - '{__name__=~".+_day"}'
+    static_configs:
+      - targets: ["prometheus:9090"]

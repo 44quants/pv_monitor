@@ -1,5 +1,5 @@
-# Alerts — surfaced in Grafana and pushed to the phone via ntfy
-# (Grafana alerting → ntfy contact point, configured in Provisioning).
+# Alerts — evaluated by Prometheus, pushed to the phone via
+# Alertmanager → ntfy webhook (see stacks/alertmanager/alertmanager.yml).
 groups:
   - name: pvlogger
     rules:
@@ -11,21 +11,29 @@ groups:
           summary: "Inverter in FAULT state"
           description: "Check the inverter HMI for the fault code immediately."
 
-      - alert: InverterNotNormal
-        expr: deye_inverter_run_state != 2
-        for: 2m
+      - alert: InverterAlarm
+        expr: deye_inverter_run_state == 3
+        for: 5m
         labels: { severity: warning }
         annotations:
-          summary: "Inverter not in normal state"
-          description: "Run state {{ $value | toFloat }} (0 standby, 1 self-check, 2 normal, 3 alarm)."
+          summary: "Inverter in ALARM state"
+          description: "Run state 3 = alarm. Check the inverter HMI for details."
+
+      - alert: InverterNotNormal
+        expr: deye_inverter_run_state != 2
+        for: 30m
+        labels: { severity: info }
+        annotations:
+          summary: "Inverter not in normal state for 30 min"
+          description: "Run state {{ $value }} (0 standby, 1 self-check, 2 normal, 3 alarm, 4 fault). Long standby can be legitimate at night — alarm/fault have their own alerts."
 
       - alert: TelemetryStale
-        expr: pvlogger_up == 0
+        expr: pvlogger_up == 0 or absent(pvlogger_up)
         for: 3m
         labels: { severity: warning }
         annotations:
           summary: "pvlogger lost the inverter bus"
-          description: "Check USB-RS485 link, inverter power, and whether another master is dominating the bus."
+          description: "pvlogger_down or reporting stale. Check USB-RS485 link, inverter power, and whether another master is dominating the bus."
 
       - alert: BatteryLowSOC
         expr: deye_battery_soc_percent < 20

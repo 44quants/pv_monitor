@@ -9,6 +9,15 @@ datasources:
     jsonData:
       httpMethod: POST
       timeInterval: 15s
+  - name: Prometheus-archive
+    uid: prometheus-archive
+    type: prometheus
+    access: proxy
+    url: http://prometheus-archive:9090
+    jsonData:
+      httpMethod: POST
+      timeInterval: 60s
+    description: Permanent daily aggregates (year-over-year; *_day series only)
   - name: Jaeger
     uid: jaeger
     type: jaeger
