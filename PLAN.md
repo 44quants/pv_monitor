@@ -1,6 +1,19 @@
 # PV Monitor — self-hosted telemetry for Deye SUN-10K-SG05LP3-EU-SM2 + Felicity FLA48230-EU
 
-Status: **v1.2 — approved; laptop-first bring-up** · 2026-11-29
+Status: **v1.4 — software built and tested without hardware; inverter bring-up next** · 2026-12-25
+
+> **This is the plan, not the manual.** For how things work today see `README.md`.
+> Where the text below differs, this is what was built:
+>
+> | Plan text | As built |
+> |---|---|
+> | `*_day` recording rules, federated | lifetime energy counters + SOC, federated; days and months are computed in the dashboard (why: OQ4) |
+> | self-metrics `deye_exporter_up`, `deye_poll_*` | `pvlogger_up`, `pvlogger_poll_*` |
+> | five dashboards incl. battery, inverter, hardware | four: Overview, Details, Energy history, System health |
+> | logger as a systemd unit | container, compose profile `hardware` |
+> | low-storage warning as a Grafana alert, days-of-headroom panel | Prometheus rules on the host's `/`; no headroom panel |
+> | battery over-current at 200 A | 180 A for 5 min |
+> | `stacks/jaeger/jaeger.yml`, extra recording rules, trace-to-metric links | not built, not needed so far |
 
 ## 1. Goal
 

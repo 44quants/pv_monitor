@@ -153,6 +153,10 @@ docker compose start prometheus-archive
 `GRAFANA_ADMIN_PASSWORD` only applies to the very first start. Later:
 `docker compose exec grafana grafana cli admin reset-admin-password <new>`.
 
+**Disk use on btrfs** (Omarchy's default): `du` under-reports Prometheus data, because
+btrfs keeps preallocated space reserved. Trust `df` or the "Disk free" tile. The compose
+file limits this with `--storage.tsdb.max-block-chunk-segment-size=32MB`; keep that flag.
+
 ## Troubleshooting
 
 | Symptom | What to do |
@@ -229,6 +233,12 @@ Key files:
   the current codebase cannot write.
 
 ## Status
+
+**Tested:** the whole stack against the simulated inverter, including the `hardware`
+profile with a simulated serial device, an outage with its alert, and the energy history
+against a year of known data. That ran on podman with Docker Compose.
+**Not tested yet:** the real inverter, the Docker engine itself, and a real phone.
+
 - [x] Plan approved (v1.2, laptop-first) — `PLAN.md`
 - [x] Logger core: map, transport, poller, metrics, tracing, CLI, tests (Phase 2)
 - [x] Stack scaffolding: compose, prometheus rules/alerts, grafana provisioning,
