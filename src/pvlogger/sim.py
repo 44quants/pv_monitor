@@ -58,24 +58,24 @@ DEMO_REGISTERS: dict[int, int] = {
     501: 45,              # daily production 4.5 kWh
     514: 22,              # battery charged today 2.2 kWh
     515: 18,              # battery discharged today 1.8 kWh
-    516: 1213, 517: 4,    # lifetime charge (lo word first): 274.6 kWh
-    518: 1150, 519: 4,    # lifetime discharge: 273.7 kWh
+    516: 1213, 517: 4,    # lifetime charge (lo word first): 26335.7 kWh
+    518: 1150, 519: 4,    # lifetime discharge: 26329.4 kWh
     520: 60,              # grid imported today 6.0 kWh
     521: 15,              # grid exported today 1.5 kWh
-    522: 3200, 523: 9,    # lifetime import 59.3 kWh
-    524: 980, 525: 3,     # lifetime export 20.8 kWh
+    522: 3200, 523: 9,    # lifetime import 59302.4 kWh
+    524: 980, 525: 3,     # lifetime export 19758.8 kWh
     526: 85,              # load today 8.5 kWh
-    527: 4500, 528: 11,   # lifetime load 72.9 kWh
+    527: 4500, 528: 11,   # lifetime load 72539.6 kWh
     529: 45,              # PV today total 4.5 kWh
     530: 25, 531: 20,     # PV1/PV2 today
-    534: 2600, 535: 12,   # PV lifetime total 78.9 kWh
+    534: 2600, 535: 12,   # PV lifetime total 78903.2 kWh
     540: 1350,            # DC temp 35.0 °C
     541: 1330,            # AC temp 33.0 °C
     586: 1240,            # battery temp 24.0 °C
     587: 5230,            # battery 52.30 V
     588: 63,              # SOC 63 %
     590: -80 & 0xFFFF,    # battery power: charging 80 W → raw unsigned
-    591: -15 & 0xFFFF,    # battery current -0.15 A
+    591: -153 & 0xFFFF,   # battery current -1.53 A
     592: 230,             # corrected capacity 230 Ah
     598: 2305, 599: 2308, 600: 2301,   # grid L1-L3 V (0.1 V)
     607: 120,             # internal grid power estimate
@@ -144,6 +144,9 @@ class SimSlave:
 
     def close(self) -> None:
         self._stop.set()
+        # wait for the thread before closing: it would otherwise keep serving
+        # whichever new pty is handed the same descriptor number
+        self._thread.join(timeout=2)
         for fd in (self._master_fd, self._slave_keep):
             try:
                 os.close(fd)
@@ -154,12 +157,12 @@ class SimSlave:
     def _serve(self) -> None:
         buf = b""
         t0 = time.monotonic()
-        last_tick = 0.0
+        last_tick = -1.0  # first tick right away, before the first request
         while not self._stop.is_set():
-            now = time.monotonic()
-            if self.tick and now - last_tick >= 1.0:
-                self.tick(self.registers, now - t0)
-                last_tick = now
+            elapsed = time.monotonic() - t0
+            if self.tick and elapsed - last_tick >= 1.0:
+                self.tick(self.registers, elapsed)
+                last_tick = elapsed
             ready, _, _ = select.select([self._master_fd], [], [], 0.05)
             if not ready:
                 continue
@@ -212,47 +215,105 @@ class SimSlave:
         self._send(bytes([slave, 0x83, code]))
 
 
-def demo_tick(registers: dict[int, int], elapsed: float) -> None:
-    """Animate the demo registers with a slow day/night sun curve.
+class DemoDay:
+    """Animates the demo registers with an accelerated, energy-balanced day.
 
-    Rough power-balance physics: PV feeds load first, surplus charges the
-    battery (power < 0) then exports to grid (power < 0); a deficit discharges
-    the battery (+) then imports from grid (+). ~3-minute fake "day".
+    PV feeds the house first, surplus charges the battery and then exports; a
+    deficit discharges the battery and then imports. Every counter is the
+    integral of the power shown, so PV + import + discharge equals
+    load + export + charge at all times. Days run `day_seconds` long and
+    start at 08:00.
     """
-    sun = max(0.0, math.sin(elapsed / 180.0 * math.tau))
-    pv1, pv2 = int(4200 * sun), int(3800 * sun)
-    load = 800 + int(300 * math.sin(elapsed / 45.0 * math.tau))
-    net = pv1 + pv2 - load                     # >0 surplus / <0 deficit
-    if net >= 0:
-        charge = min(net, 5000)
-        batt_w, grid_w = -charge, -(net - charge)
-        soc_delta = charge / 11_800 * 100 / 180  # ~per-tick SOC rise, slow
-    else:
-        discharge = min(-net, 5000)
-        batt_w, grid_w = discharge, -net - discharge
-        soc_delta = -discharge / 11_800 * 100 / 180
-    soc = min(98.0, max(10.0, registers.get(588, 60) + soc_delta))
-    registers.update(
-        {
-            672: pv1, 673: pv2,
-            676: int(3852 * sun), 677: int(31 * sun),
-            678: int(3811 * sun), 679: int(29 * sun),
-            588: int(soc),
-            590: batt_w & 0xFFFF,
-            591: int(batt_w / 52) & 0xFFFF,      # I ≈ P/V, same sign
-            619: grid_w & 0xFFFF,
-            636: max(0, pv1 + pv2 - (-batt_w if batt_w < 0 else 0)) & 0xFFFF,
-            653: load,
-            609: 4995 + int(10 * math.sin(elapsed / 20.0)),
+
+    CAPACITY_WH = 11_800.0
+    MAX_BATT_W = 6000.0
+    MIN_SOC = 15.0
+
+    def __init__(self, day_seconds: float = 1440.0, start_hour: float = 8.0) -> None:
+        if day_seconds <= 0:
+            raise ValueError("day_seconds must be positive")
+        self.day_seconds = day_seconds
+        self.start_hour = start_hour
+        self.soc = 35.0
+        self.today = dict.fromkeys(
+            ("pv", "pv1", "pv2", "load", "import", "export", "charge", "discharge"), 0.0)
+        self.total = {"pv": 9_120.0, "load": 11_480.0, "import": 4_310.0,
+                      "export": 1_705.0, "charge": 3_260.0, "discharge": 3_010.0}
+        self._last = 0.0
+        self._day = 0
+
+    def __call__(self, registers: dict[int, int], elapsed: float) -> None:
+        hours = (elapsed - self._last) * 24 / self.day_seconds
+        self._last = elapsed
+        clock = self.start_hour + elapsed * 24 / self.day_seconds
+        day, h = int(clock // 24), clock % 24
+        if day != self._day:
+            self._day = day
+            self.today = dict.fromkeys(self.today, 0.0)
+
+        sun = max(0.0, math.sin((h - 6) / 14 * math.pi)) if 6 < h < 20 else 0.0
+        clouds = 0.82 + 0.18 * math.sin(h * 5.1 + day) * math.sin(h * 2.3 + day * 1.7)
+        pv1, pv2 = 4300 * sun * clouds, 3400 * sun * clouds
+        load = (420 + 1300 * math.exp(-((h - 7.5) ** 2) / 1.5)
+                + 900 * math.exp(-((h - 13) ** 2) / 2.5)
+                + 2300 * math.exp(-((h - 19.5) ** 2) / 4)
+                + 120 * math.sin(h * 9))
+
+        surplus = pv1 + pv2 - load
+        if surplus >= 0:
+            room = max(0.0, 100.0 - self.soc) * 1200  # taper over the last 5 %
+            batt = -min(surplus, self.MAX_BATT_W, room)
+        else:
+            batt = min(-surplus, self.MAX_BATT_W) if self.soc > self.MIN_SOC else 0.0
+        grid = -surplus - batt                        # + import / - export
+        self.soc = min(100.0, max(self.MIN_SOC - 1,
+                                  self.soc - batt * hours / self.CAPACITY_WH * 100))
+
+        for key, watts in (("pv1", pv1), ("pv2", pv2), ("pv", pv1 + pv2), ("load", load),
+                           ("import", max(grid, 0)), ("export", max(-grid, 0)),
+                           ("charge", max(-batt, 0)), ("discharge", max(batt, 0))):
+            self.today[key] += watts * hours / 1000
+            if key in self.total:
+                self.total[key] += watts * hours / 1000
+
+        def s16(v: float) -> int:
+            return round(v) & 0xFFFF
+
+        volts = 50.5 + self.soc * 0.035 - batt / 6000
+        new = {
+            672: round(pv1), 673: round(pv2),
+            676: 3700 + round(150 * sun) if sun else 0,
+            678: 3600 + round(150 * sun) if sun else 0,
+            586: 1000 + round(10 * (22 + abs(batt) / 1000)),
+            587: round(volts * 100), 588: round(self.soc),
+            590: s16(batt), 591: s16(batt / volts * 100),
+            540: 1000 + round(10 * (27 + (pv1 + pv2) / 350)),
+            541: 1000 + round(10 * (25 + (pv1 + pv2) / 420)),
+            609: 5000 + round(2 * math.sin(elapsed / 7)),
+            619: s16(grid), 607: s16(grid), 636: s16(load - grid), 653: round(load),
         }
-    )
+        new[677] = round(pv1 / (new[676] / 10) * 10) if sun else 0
+        new[679] = round(pv2 / (new[678] / 10) * 10) if sun else 0
+        for i, share in enumerate((0.42, 0.33, 0.25)):
+            new[616 + i], new[650 + i] = s16(grid * share), round(load * share)
+            v = 2320 + round(15 * math.sin(elapsed / 40 + 2 * i))
+            new[598 + i] = new[644 + i] = v
+        for addr, key in ((529, "pv"), (501, "pv"), (530, "pv1"), (531, "pv2"),
+                          (514, "charge"), (515, "discharge"), (520, "import"),
+                          (521, "export"), (526, "load")):
+            new[addr] = int(self.today[key] * 10)
+        for addr, key in ((534, "pv"), (516, "charge"), (518, "discharge"),
+                          (522, "import"), (524, "export"), (527, "load")):
+            raw = int(self.total[key] * 10)
+            new[addr], new[addr + 1] = raw & 0xFFFF, raw >> 16
+        registers.update(new)
 
 
-def run_sim(slave_id: int = 1, static: bool = False) -> int:
+def run_sim(slave_id: int = 1, static: bool = False, day_seconds: float = 1440.0) -> int:
     sim = SimSlave(
         registers=dict(DEMO_REGISTERS),
         slave_id=slave_id,
-        tick=None if static else demo_tick,
+        tick=None if static else DemoDay(day_seconds),
     )
     print(f"fake Deye inverter on {sim.device} (slave {slave_id}, 9600 8N1)",
           flush=True)

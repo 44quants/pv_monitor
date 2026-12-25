@@ -1,0 +1,28 @@
+# The whole stack against a simulated inverter — no hardware needed.
+#
+#   docker compose -f docker-compose.demo.yml up -d --build
+#   docker compose -f docker-compose.demo.yml down -v     # remove it, data included
+#
+# A separate project with its own volumes, so simulated data never reaches the
+# real history. It uses the same ports: stop one stack before starting the other.
+
+name: pv_monitor_demo
+
+include:
+  - docker-compose.yml
+
+services:
+  pvlogger-demo:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    entrypoint: ["python", "-m", "pvlogger", "demo"]
+    command: []
+    environment:
+      OTLP_ENDPOINT: http://jaeger:4317
+    networks:
+      default:
+        aliases: [pvlogger]   # the name Prometheus scrapes
+    ports:
+      - "127.0.0.1:9999:9999"
+    restart: unless-stopped

@@ -202,3 +202,57 @@ def test_calibrate_dump_swallows_32bit_high_word():
         assert "65537.7" in r.stdout
     finally:
         slave.close()
+
+
+def _cli(*args, timeout=20):
+    return subprocess.run([sys.executable, "-m", "pvlogger", *args],
+                          cwd=REPO, capture_output=True, text=True, timeout=timeout)
+
+
+def test_calibrate_on_silent_bus_explains_instead_of_traceback():
+    slave = SimSlave(silent_ranges={(0, 1)})
+    try:
+        r = _cli("calibrate", "--port", slave.device, "--timeout", "0.2", "dump", "0", "1")
+    finally:
+        slave.close()
+    assert r.returncode == 1
+    assert "FAILED (timeout)" in r.stderr and "swap A+ and B-" in r.stderr
+    assert "Traceback" not in r.stderr
+
+
+def test_missing_port_fails_fast_for_one_shot_commands():
+    for cmd in (("calibrate", "--port", "/dev/nope", "check"),
+                ("serve", "--port", "/dev/nope", "--once")):
+        r = _cli(*cmd)
+        assert r.returncode != 0
+        assert "does not exist" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_serve_without_dongle_still_answers_and_stops_cleanly():
+    """/metrics must be up (pvlogger_up 0) while the serial port is missing."""
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pvlogger", "serve", "--port", "/dev/nope",
+         "--metrics-port", str(PORT)],
+        cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        body = _wait_for(lambda b: "pvlogger_up{" in b)
+        assert any(ln.startswith("pvlogger_up{") and ln.endswith(" 0.0")
+                   for ln in body.splitlines())
+        assert "deye_" not in body
+        proc.terminate()
+        assert proc.wait(timeout=5) == 0
+    finally:
+        proc.kill()
+
+
+def test_demo_serves_a_live_inverter():
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pvlogger", "demo", "--metrics-port", str(PORT)],
+        cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        _wait_for(lambda b: "deye_load_power_w_total " in b
+                  and "deye_pv_energy_kwh_total " in b)
+        proc.terminate()
+        assert proc.wait(timeout=5) == 0
+    finally:
+        proc.kill()

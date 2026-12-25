@@ -29,7 +29,7 @@ Three-phase low-voltage hybrid. Relevant facts:
 | 32-bit counters | two registers, **low word first** |
 | Temperatures | raw = °C·10 + 1000 offset |
 | Live registers | ~500–730 (status 500, daily energy 501–531, totals 504–535, temps 540–541, AC/DC) |
-| Our port | RJ45 **"Modbus port"** (pins: 7/8 = 485_A/485_B, 3/4 = GND) — "for remote monitoring" per the official SM2 manual |
+| Our port | RJ45 **"Modbus port"** (pins: 7/8 = 485_A/485_B, 3/6 = GND) — "for remote monitoring" per the official SM2 manual |
 | Ports we must NOT use | **Meter-485** (inverter is master to the CT meter), **BMS 485/CAN** (inverter is master to the battery) |
 
 Verified register map (sensors) — source cross-checked across `deye-modbus-ha`,
@@ -127,9 +127,9 @@ time — the alternatives are *switches*, not running in parallel.
 - **OQ3 Alerts:** **self-hosted push via ntfy** (ntfy container in the same compose, LAN-only) — *implementation note (v1.3): delivered as Prometheus → Alertmanager → ntfy webhook, since Prometheus alert rules need an alertmanager to go anywhere; Grafana's ntfy contact point remains an optional alternative path.*
 - **OQ4 Retention:** **two-tier** —
   - detailed telemetry: **≥ 30 days required → set to 90 days** (`storage.tsdb.retention.time: 90d`);
-  - **daily aggregates: never deleted** — *implementation note (v1.3): Prometheus has no per-series retention (there is no `--retention.keep` flag); the `*_day` recording rules are federated into a second small Prometheus (`prometheus-archive`, retention 10y → year-over-year forever; a few samples per day, negligible size);
+  - **daily aggregates: never deleted** — *implementation note (v1.3): Prometheus has no per-series retention (there is no `--retention.keep` flag); a second small Prometheus (`prometheus-archive`, retention 10y) federates the permanent series. *Changed in v1.4: these are the inverter's lifetime energy counters + SOC instead of `*_day` recording rules. The rules took a 15-min max of counters that reset at midnight, so a sunny day's total leaked into the following day; differences of lifetime counters have no such edge;*
   - **low-storage warning:** Grafana alert on `node_filesystem_avail_bytes{mountpoint=~"/boot|/var/data"}` < 10 % of size for 15 min (severity warn) / < 5 % (crit), pushed via ntfy; plus an "estimated days of headroom at current growth rate" panel on the Hardware dashboard.
-  - Daily-aggregate recording rules (eval 15 min): `deye_pv_kwh_day`, `deye_batt_charging_kwh_day`, `deye_batt_discharging_kwh_day`, `deye_grid_import_kwh_day`, `deye_grid_export_kwh_day`, `deye_load_kwh_day`, `deye_min_battery_soc_day`, `deye_max_battery_soc_day` (derived from the inverter's daily counters — they reset at midnight, so max-over-the-day = that day's value).
+  - *(superseded in v1.4, see above)* Daily-aggregate recording rules (eval 15 min): `deye_pv_kwh_day`, `deye_batt_charging_kwh_day`, `deye_batt_discharging_kwh_day`, `deye_grid_import_kwh_day`, `deye_grid_export_kwh_day`, `deye_load_kwh_day`, `deye_min_battery_soc_day`, `deye_max_battery_soc_day` (derived from the inverter's daily counters — they reset at midnight, so max-over-the-day = that day's value).
 - OQ5 still on-site: confirm CT/meter wiring at the inverter (Phase 1.4).
 
 ### Phase 1 — Hardware bring-up (half day, in front of the cabinet, **on the laptop**)
@@ -137,7 +137,7 @@ Bring-up host = the Omarchy laptop (USB port, parked near the inverter). The who
 compose stack runs there for the first weeks — the point is to prove everything
 before ordering anything.
 1. USB-RS485 adapter (CP2102/FTDI, auto-flow preferred) + cut CAT5 cable:
-   RJ45 pins 7→A, 8→B, (3/4 GND) into the inverter "Modbus port".
+   RJ45 pins 7→A, 8→B, (3 GND) into the inverter "Modbus port".
 2. Test from the laptop (USB-RS485 plugged into it):
    `modbus_poll`/our `pvlogger calibrate` reads reg 0 (expect device type) and reg 500
    (run state) — validate slave ID, A/B polarity (swap if silence), baud.

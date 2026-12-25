@@ -33,7 +33,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "pvlogger lost the inverter bus"
-          description: "pvlogger_down or reporting stale. Check USB-RS485 link, inverter power, and whether another master is dominating the bus."
+          description: "No fresh data for 3 minutes. Check the USB-RS485 adapter, inverter power, and that no second bus master is active."
 
       - alert: BatteryLowSOC
         expr: deye_battery_soc_percent < 20
@@ -41,7 +41,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Battery SOC low"
-          description: "SOC {{ $value }}% — confirm inverter work-mode settings are what you expect."
+          description: 'SOC {{ $value | printf "%.0f" }} % — confirm inverter work-mode settings are what you expect.'
 
       - alert: BatteryOverCurrent
         expr: abs(deye_battery_current_a) > 180
@@ -49,7 +49,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Battery current above 180 A"
-          description: "{{ $value }} A — near the FLA48230 150 A continuous / 200 A peak rating."
+          description: "{{ $value | printf \"%.0f\" }} A — check the current limits set on the inverter against the battery datasheet."
 
       - alert: BatteryTempHigh
         expr: deye_battery_temperature_c > 45
@@ -57,7 +57,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Battery temperature high"
-          description: "{{ $value }} C."
+          description: "{{ $value | printf \"%.1f\" }} °C (limit 45 °C)."
 
       - alert: InverterTempHigh
         expr: deye_dc_temperature_c > 60 or deye_ac_temperature_c > 60
@@ -65,7 +65,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Inverter temperature high"
-          description: "Check ventilation around the inverter cabinet."
+          description: "{{ $value | printf \"%.1f\" }} °C — check ventilation around the inverter cabinet."
 
       - alert: GridFrequencyOutOfBand
         expr: abs(deye_grid_frequency_hz - 50) > 0.5
@@ -73,7 +73,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Grid frequency out of 49.5–50.5 Hz band"
-          description: "{{ $value }} Hz."
+          description: "{{ $value | printf \"%.2f\" }} Hz."
 
       - alert: DataVolumeLow
         expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10

@@ -17,7 +17,7 @@ datasources:
     jsonData:
       httpMethod: POST
       timeInterval: 60s
-    description: Permanent daily aggregates (year-over-year; *_day series only)
+    description: Permanent energy history (lifetime counters + battery SOC)
   - name: Jaeger
     uid: jaeger
     type: jaeger

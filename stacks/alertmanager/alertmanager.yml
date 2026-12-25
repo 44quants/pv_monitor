@@ -1,6 +1,6 @@
 # Alertmanager → ntfy (self-hosted push to the phone, topic `pv`).
-# ntfy displays the webhook JSON body as the message — simple but functional;
-# the alert's annotations carry the readable text.
+# `?template=pv` makes ntfy format the webhook JSON with ntfy/templates/pv.yml:
+# summary as title, description as body, severity as push priority.
 
 route:
   receiver: ntfy
@@ -16,5 +16,5 @@ route:
 receivers:
   - name: ntfy
     webhook_configs:
-      - url: "http://ntfy:8080/pv"
+      - url: "http://ntfy/pv?template=pv"
         send_resolved: true

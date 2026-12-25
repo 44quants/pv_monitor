@@ -3,8 +3,8 @@ global:
   evaluation_interval: 15s
 
 # v3-style retention: detailed telemetry kept 90 days (PLAN.md OQ4 requires
-# ≥30d). The permanent `*_day` aggregates live in prometheus-archive — there is
-# no per-series retention in Prometheus, so they are federated there.
+# ≥30d). The permanent energy history lives in prometheus-archive — there is no
+# per-series retention in Prometheus, so those series are federated there.
 storage:
   tsdb:
     retention:
@@ -28,9 +28,7 @@ scrape_configs:
 
   - job_name: node
     static_configs:
-      # node-exporter runs with network_mode: host → reachable via the
-      # docker bridge gateway (see extra_hosts in docker-compose.yml)
-      - targets: ["host.docker.internal:9100"]
+      - targets: ["node-exporter:9100"]
 
   - job_name: prometheus
     static_configs:

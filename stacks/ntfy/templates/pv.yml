@@ -1,0 +1,19 @@
+# Turns Alertmanager's webhook JSON into a readable phone notification.
+# Used through `?template=pv` in alertmanager/alertmanager.yml.
+title: |
+  {{- if eq .status "firing" -}}
+  {{- if eq .commonLabels.severity "critical" -}}🚨{{- else -}}⚠️{{- end }} {{ (first .alerts).annotations.summary }}
+  {{- else -}}
+  ✅ Resolved: {{ (first .alerts).annotations.summary }}
+  {{- end -}}
+message: |
+  {{- $status := .status -}}
+  {{- range .alerts }}
+  {{- if eq $status "firing" }}{{ .annotations.description }}{{ else }}{{ .labels.alertname }} is back to normal.{{ end }}
+  {{ end -}}
+priority: |
+  {{- if ne .status "firing" -}}2
+  {{- else if eq .commonLabels.severity "critical" -}}5
+  {{- else if eq .commonLabels.severity "warning" -}}4
+  {{- else -}}3
+  {{- end -}}

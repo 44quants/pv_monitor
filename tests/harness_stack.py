@@ -4,9 +4,9 @@ inverter — no Docker, no hardware.
 
 Verifies the parts unit tests cannot:
   * Prometheus actually scrapes `pvlogger serve` /metrics
-  * the shipped alert rules + daily recording rules evaluate
-  * a fired alert reaches Alertmanager and is pushed to the (fake) ntfy webhook
-  * the /federate endpoint used by prometheus-archive exposes *_day series
+  * the shipped alert rules evaluate
+  * a fired alert passes the shipped Alertmanager config to the (fake) ntfy
+  * the /federate endpoint used by prometheus-archive exposes the energy counters
 
 Run:  .venv/bin/python tests/harness_stack.py
 Deps: downloads prometheus + alertmanager binaries into .harness/ once.
@@ -26,6 +26,8 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+
+import yaml
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STACKS = os.path.join(REPO, "stacks")
@@ -166,19 +168,14 @@ def main() -> int:
 
         print("3. alertmanager + fake ntfy receiver")
         sink = WebhookSink(NTFY_PORT)
+        # the shipped config, only pointed at the fake receiver and made quicker
         am_cfg = os.path.join(WORK, "alertmanager.yml")
+        with open(os.path.join(STACKS, "alertmanager/alertmanager.yml")) as f:
+            shipped = f.read()
+        assert "http://ntfy/" in shipped and "group_wait: 10s" in shipped
         with open(am_cfg, "w") as f:
-            f.write(
-                "route:\n"
-                "  receiver: ntfy\n"
-                "  group_wait: 5s\n"
-                "  repeat_interval: 1m\n"
-                "receivers:\n"
-                "  - name: ntfy\n"
-                "    webhook_configs:\n"
-                f"      - url: http://127.0.0.1:{NTFY_PORT}/pv\n"
-                "        send_resolved: true\n"
-            )
+            f.write(shipped.replace("http://ntfy/", f"http://127.0.0.1:{NTFY_PORT}/")
+                           .replace("group_wait: 10s", "group_wait: 2s"))
         procs.append(subprocess.Popen(
             [alertmanager,
              "--config.file", am_cfg,
@@ -189,13 +186,6 @@ def main() -> int:
         ))
 
         print("4. real Prometheus with the shipped configs + rules")
-        # ship the real daily rules but at 5s eval so the *_day series
-        # materialize inside the harness run (15m would be too slow)
-        daily_fast = os.path.join(WORK, "daily-fast.yaml")
-        with open(os.path.join(STACKS, "prometheus/rules/daily.yaml")) as f:
-            daily = f.read().replace("interval: 15m", "interval: 5s")
-        with open(daily_fast, "w") as f:
-            f.write(daily)
         prom_cfg = os.path.join(WORK, "prometheus.yml")
         with open(prom_cfg, "w") as f:
             f.write(
@@ -204,7 +194,6 @@ def main() -> int:
                 "  evaluation_interval: 5s\n"
                 "rule_files:\n"
                 f"  - {STACKS}/prometheus/rules/alerts.yaml\n"
-                f"  - {daily_fast}\n"
                 "alerting:\n"
                 "  alertmanagers:\n"
                 "    - static_configs:\n"
@@ -239,10 +228,10 @@ def main() -> int:
             )["data"]["result"],
         )
         wait_for(
-            "alert + daily rule groups loaded",
+            "alert rules loaded",
             lambda: len(api(
                 f"http://127.0.0.1:{PROM_PORT}/api/v1/rules"
-            )["data"]["groups"]) >= 2,
+            )["data"]["groups"]) >= 1,
         )
         wait_for(
             "alertmanager alive",
@@ -252,11 +241,7 @@ def main() -> int:
         )
 
         print("5. pushing the inverter into FAULT (run_state=4)")
-        # poke the sim's register table through the sim process? The sim is a
-        # subprocess — instead flip it via a second tiny sim write. Easier:
-        # the sim process owns its registers; use a silent-range trick —
-        # kill pvlogger's data by pointing it at a dead device would only
-        # prove staleness. So: restart sim with run_state=4 in-process:
+        # the sim owns its registers, so replace it with one that reports a fault
         sim.terminate()
         sim.wait(10)
         procs.remove(sim)
@@ -274,8 +259,6 @@ def main() -> int:
         )
         procs.append(sim)
         new_device = sim.stdout.readline().strip()
-        # point pvlogger at the faulting inverter (same pty path likely, but
-        # restart serve to be deterministic)
         serve.terminate()
         serve.wait(10)
         procs.remove(serve)
@@ -302,27 +285,18 @@ def main() -> int:
             "alertmanager never delivered InverterFault to the ntfy webhook"
         print("  [ok] InverterFault pushed to the ntfy webhook")
 
-        print("6. federation endpoint (what prometheus-archive scrapes)")
-        qs = urllib.parse.urlencode({"match[]": '{__name__=~"deye_.+"}'})
+        print("6. federation with the archive's own selectors")
+        with open(os.path.join(STACKS, "prometheus/prometheus-archive.yml")) as f:
+            params = yaml.safe_load(f)["scrape_configs"][0]["params"]
+        qs = urllib.parse.urlencode(params, doseq=True)
         fed = urllib.request.urlopen(
             f"http://127.0.0.1:{PROM_PORT}/federate?{qs}", timeout=10,
         ).read().decode()
-        assert "deye_battery_soc_percent" in fed, "federate missing pv metrics"
-        print("  [ok] /federate serves the scraped series")
-
-        wait_for(
-            "daily recording rule deye_pv_kwh_day evaluated",
-            lambda: api(
-                f"http://127.0.0.1:{PROM_PORT}/api/v1/query"
-                "?query=deye_pv_kwh_day"
-            )["data"]["result"],
-        )
-        qs = urllib.parse.urlencode({"match[]": '{__name__=~".+_day"}'})
-        fed = urllib.request.urlopen(
-            f"http://127.0.0.1:{PROM_PORT}/federate?{qs}", timeout=10,
-        ).read().decode()
-        assert "deye_pv_kwh_day" in fed, "federate missing *_day series"
-        print("  [ok] *_day aggregates federate — the archive's data path works")
+        for name in ("pv", "load", "grid_import", "grid_export",
+                     "battery_charge", "battery_discharge"):
+            assert f"deye_{name}_energy_kwh_total{{" in fed, f"archive would miss {name}"
+        assert "deye_battery_soc_percent{" in fed
+        print("  [ok] all six lifetime energy counters and SOC reach the archive")
 
         print("\nHARNESS PASS — scrape → rules → alertmanager → webhook → federate "
               "all verified end-to-end")

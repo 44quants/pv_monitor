@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Self-hosted Modbus RTU logger for Deye SUN-10K-SG05LP3: Prometheus metrics + OpenTelemetry traces"
 requires-python = ">=3.11"
 dependencies = [
-    "pymodbus>=3.8",
+    "pymodbus>=3.10,<4",   # 3.10 introduced the device_id argument
     "pyserial>=3.5",
     "prometheus-client>=0.21",
     "opentelemetry-api>=1.27",
@@ -15,6 +15,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
+    "pyyaml>=6",   # tests/test_stacks.py reads the compose + prometheus configs
 ]
 
 [project.scripts]

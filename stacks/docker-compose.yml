@@ -3,7 +3,7 @@
 #   Deye SUN-10K-SG05LP3 ──RS485 (Modbus RTU)──▶ pvlogger ──▶ Prometheus ──▶ Grafana
 #                                                │  (OTLP)   │──▶ Alertmanager ──▶ ntfy ──▶ phone
 #                                                ▼           └──▶ prometheus-archive (federation:
-#                                              Jaeger            daily series kept ~forever)
+#                                              Jaeger            energy totals kept ~forever)
 #
 # `docker compose up -d` runs the whole observability side. The pvlogger service
 # is behind the `hardware` profile because it needs the real USB-RS485 dongle:
@@ -11,11 +11,21 @@
 # Without it, everything else still runs (the TelemetryStale alert fires — which
 # is also a handy end-to-end check of the alerting path).
 
+# No hardware yet? `docker compose -f docker-compose.demo.yml up -d --build`
+# runs all of this against a simulated inverter, with its own separate data.
+
 name: pv_monitor
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:              # docker keeps container logs forever by default
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
 
 services:
   # ------------------------------------------------------------------ logger
   pvlogger:
+    <<: *defaults
     profiles: ["hardware"]   # requires the $DEYE_PORT device on the host
     build:
       context: ..
@@ -29,68 +39,78 @@ services:
       - ${HOT_INTERVAL:-5}
       - --cold
       - ${COLD_INTERVAL:-60}
-    restart: unless-stopped
     devices:
       - ${DEYE_PORT:-/dev/ttyUSB0}:${DEYE_PORT:-/dev/ttyUSB0}
     ports:
       - "127.0.0.1:9999:9999"   # metrics only
 
   # ------------------------------------------------------------- time series
+  # State lives in the images' own data directories: those belong to the
+  # unprivileged user the images run as. A volume mounted on any other path
+  # is created root-owned by Docker, and the service cannot write to it.
   prometheus:
-    image: prom/prometheus:v3
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # reach host-networked node-exporter
+    <<: *defaults
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.path=/data
+      - --storage.tsdb.path=/prometheus
+      # Every block's chunk file is preallocated at this size, then truncated.
+      # btrfs keeps the full extent reserved, invisibly to `du`: with the default
+      # of 512MB the measured cost was ~160 MB per block, with 32MB ~20 MB.
+      - --storage.tsdb.max-block-chunk-segment-size=32MB
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules:/etc/prometheus/rules:ro
-      - pvdata:/data
+      - pvdata:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
     depends_on:
       pvlogger:
         condition: service_started
         required: false   # pvlogger lives behind the hardware profile
-    restart: unless-stopped
 
-  # ------------------------- archive of daily aggregates (year-over-year) ----
-  # Prometheus has no per-series retention, so the permanent `*_day` recording
-  # rules are federated into this second instance with ~unlimited retention.
+  # --------------------- permanent energy history (year-over-year) ----------
+  # Prometheus has no per-series retention, so the lifetime energy counters are
+  # federated into this second instance with ~unlimited retention.
   prometheus-archive:
-    image: prom/prometheus:v3
+    <<: *defaults
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus-archive.yml
-      - --storage.tsdb.path=/data
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.max-block-chunk-segment-size=32MB   # see prometheus above
     volumes:
       - ./prometheus/prometheus-archive.yml:/etc/prometheus/prometheus-archive.yml:ro
-      - pvarchive:/data
+      - pvarchive:/prometheus
     ports:
       - "127.0.0.1:9091:9090"
-    restart: unless-stopped
 
   # ---------------------------------------------------------------- alerting
   alertmanager:
-    image: prom/alertmanager:v0
+    <<: *defaults
+    image: prom/alertmanager:v0.35.1
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/data
+      - --storage.path=/alertmanager
     volumes:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - pvalerts:/data
+      - pvalerts:/alertmanager
     ports:
       - "127.0.0.1:9093:9093"
-    restart: unless-stopped
 
   # -------------------------------------------------------------- dashboards
   grafana:
+    <<: *defaults
     image: grafana/grafana:13.3.2   # no bare ":13" tag exists — pin a real release
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # log in and land on the live overview, not on Grafana's welcome page
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/pv_overview.json
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/etc/grafana/dashboards:ro
@@ -99,10 +119,10 @@ services:
       - "3000:3000"   # on LAN so dashboards work from phone/other machines
     depends_on:
       - prometheus
-    restart: unless-stopped
 
   # ----------------------------------------------------------------- tracing
   jaeger:
+    <<: *defaults
     image: jaegertracing/jaeger:2.20.0   # ≥2.21 removed the v1 API that the
                                         # Grafana Jaeger datasource queries
     environment:
@@ -110,33 +130,43 @@ services:
     ports:
       - "127.0.0.1:16686:16686"   # UI
       - "127.0.0.1:4317:4317"     # OTLP gRPC (for --otlp / OTLP_ENDPOINT)
-    restart: unless-stopped
     # traces use transient in-memory storage — they're a debugging aid, not
     # long-term data; persistence is a config file away if ever needed
 
   # ------------------------------------------------------------------- push
   ntfy:
-    image: binwiederhier/ntfy:v2   # default CMD `serve`
+    <<: *defaults
+    image: binwiederhier/ntfy:v2.39.0
+    command: serve    # the image has no default command
+    environment:
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db   # phone catches up on missed alerts
+    volumes:
+      - ./ntfy/templates:/etc/ntfy/templates:ro
+      - pvntfy:/var/cache/ntfy
     ports:
-      - "8080:8080"   # on LAN — the phone app must reach it to subscribe
-    restart: unless-stopped
+      - "8080:80"     # on LAN — the phone app must reach it to subscribe
 
   # ------------------------------------------------------- host observations
   node-exporter:
-    image: prom/node-exporter:v1
+    # On the compose network, not the host's: a host firewall (ufw, on by
+    # default on Omarchy) drops container → host traffic. CPU, memory and disk
+    # come from the mounted /proc, /sys and / and are the host's either way.
+    <<: *defaults
+    image: prom/node-exporter:v1.13.1
     pid: host
-    network_mode: host
     volumes:
       - /:/rootfs:ro
       - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
     command:
       - --path.rootfs=/rootfs
       - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
       - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
-    restart: unless-stopped
 
 volumes:
   pvdata:
   pvarchive:
   pvalerts:
   pvgrafana:
+  pvntfy:

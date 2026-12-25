@@ -273,3 +273,50 @@ def test_run_once_smoke(store: MetricStore):
     assert poller.run_once() is True
     assert sample(store, "deye_battery_soc_percent") == 78
     assert up_value(store) == 1
+
+
+# ------------------------------------------- only real readings are exported
+
+def test_nothing_is_exported_before_the_first_reading():
+    """Regression: unread gauges used to export 0 (0 % SOC, 0 V grid), which
+    looked like data and could trip BatteryLowSOC."""
+    assert "deye_" not in make_store().render().decode()
+
+
+def test_dead_bus_withdraws_values_and_recovery_restores_them(store: MetricStore):
+    """Regression: the last values used to be served forever after a bus loss."""
+    reader = FakeReader()
+    poller = Poller(reader, store, configure_tracing(), stale_after_failures=2)
+    blocks = len(plan_blocks(Tier.HOT))
+    poller.cycle(Tier.HOT)
+    reader.failures = ["timeout"] * blocks
+    poller.cycle(Tier.HOT)
+    assert sample(store, "deye_battery_soc_percent") == 78  # one glitch: keep
+    reader.failures = ["timeout"] * blocks
+    poller.cycle(Tier.HOT)
+    assert sample(store, "deye_battery_soc_percent") is None
+    assert sample(store, "deye_pv_power_w", string="1") is None
+    poller.cycle(Tier.HOT)
+    assert sample(store, "deye_battery_soc_percent") == 78
+    assert sample(store, "deye_pv_power_w", string="1") == 1200
+
+
+def test_one_dead_block_only_withdraws_its_own_values(store: MetricStore):
+    reader = FakeReader()
+    poller = Poller(reader, store, configure_tracing(), stale_after_failures=1)
+    poller.cycle(Tier.HOT)
+    reader.failures = ["timeout"]  # first block of the cycle: run state (500)
+    poller.cycle(Tier.HOT)
+    assert sample(store, "deye_inverter_run_state") is None
+    assert sample(store, "deye_battery_soc_percent") == 78
+
+
+def test_drop_keeps_other_label_sets():
+    s = make_store()
+    s.set("deye_pv_power_w", (("string", "1"),), 1.0)
+    s.set("deye_pv_power_w", (("string", "2"),), 2.0)
+    s.drop("deye_pv_power_w", (("string", "1"),))
+    assert sample(s, "deye_pv_power_w", string="1") is None
+    assert sample(s, "deye_pv_power_w", string="2") == 2.0
+    s.drop("deye_pv_power_w", (("string", "2"),))
+    assert "deye_pv_power_w" not in s.render().decode()

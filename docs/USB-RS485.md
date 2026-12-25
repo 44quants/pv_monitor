@@ -11,8 +11,8 @@ Source: <https://www.waveshare.com/wiki/USB_TO_RS485>
 # 1. permissions (once, then log out/in)
 sudo usermod -aG uucp "$USER"
 # 2. stable device name (once) — udev rule in §3 below -> /dev/deye-rs485
-# 3. wire it: RJ45 "Modbus" port pin 7 -> A+, pin 8 -> B-, pin 3/4 -> GND
-#    (T568B: brown pair = A+/B-, white-green or blue = GND)
+# 3. wire it: RJ45 "Modbus" port pin 7 -> A+, pin 8 -> B-, pin 3 -> GND
+#    (T568B: brown pair = A+/B-, white-green = GND)
 # 4. verify:
 .venv/bin/pvlogger calibrate check --port /dev/deye-rs485
 ```
@@ -50,7 +50,9 @@ the bottom.
 The Deye SM2 chassis has several RJ45 sockets. Use **only** the one labelled
 **"Modbus"** (remote monitoring). Do **not** use `Meter-485` (inverter is the
 master to the CT meter) or `BMS-485/CAN` (inverter is the master to the
-battery) — see PLAN.md §2.1.
+battery) — see PLAN.md §2.1. The sockets look identical but are wired
+differently: on `Meter-485` pin 3 carries **+5 V**, on `BMS` pin 4 is a CAN
+line. Read the label twice before plugging in.
 
 Cut one end off a CAT5 patch cable. With standard **T568B** colouring the
 Modbus pins are the **brown pair** — A and B stay twisted together, which is
@@ -60,19 +62,22 @@ exactly what RS485 wants:
 |---|---|---|---|
 | 7 | white-brown | RS485_A | **A+** |
 | 8 | brown | RS485_B | **B−** |
-| 3 or 4 | white-green / blue | GND | **GND** |
+| 3 | white-green | GND | **GND** |
+
+Source: Deye SUN-3-12K-SG05LP3-EU-SM2 user manual, Appendix I, "RJ45 Port Pin of
+Modbus port". Pins 2/7 are both A, 1/8 both B, 3/6 both GND; 4 and 5 are not
+connected.
 
 ```
  RJ45 plug (clip down, contacts facing you)
  ┌───┬───┬───┬───┬───┬───┬───┬───┐
  │ 1 │ 2 │ 3 │ 4 │ 5 │ 6 │ 7 │ 8 │      T568B colours:
- └───┴───┴─┬─┴─┬─┴───┴───┴─┬─┴─┬─┘        7 = white-brown ─┐
-           │   │           │   │          8 = brown       ─┤ brown PAIR
-           │   │           │   │                          │ (twisted together —
-           │   │           │   └──────▶ screw term B-      │  the RS485 pair)
-           │   │           └──────────▶ screw term A+     ─┘
-           │   └──────────────────────▶ screw term GND (pin 4, blue)
-           └──────────────────────────▶ (alt: pin 3, white-green)
+ └───┴───┴─┬─┴───┴───┴───┴─┬─┴─┬─┘        7 = white-brown ─┐
+           │               │   │          8 = brown       ─┤ brown PAIR
+           │               │   │                          │ (twisted together —
+           │               │   └──────▶ screw term B-      │  the RS485 pair)
+           │               └──────────▶ screw term A+     ─┘
+           └──────────────────────────▶ screw term GND (pin 3, white-green)
 ```
 
 ```
@@ -103,7 +108,7 @@ exactly what RS485 wants:
 
 ```sh
 # plug it in, then:
-dmesg | tail -5
+sudo dmesg | tail -5      # Arch restricts dmesg to root
 #   ftdi_sio 1-3:1.0: FTDI USB Serial Device converter detected
 #   usb 1-3: FTDI USB Serial Device converter now attached to ttyUSB0
 ls /dev/serial/by-id/
@@ -148,9 +153,10 @@ Use `--port /dev/deye-rs485` on the CLI, or `DEYE_PORT=/dev/deye-rs485` in
 .venv/bin/pvlogger calibrate --port /dev/deye-rs485 dump 0 1
 ```
 
-Expected: a **clean modbus timeout** (`timeout` / `no_response`) — proves the
-port opens, permissions work, and TX goes out (TXD LED flickers). A
-`PermissionError` → step 2; `no such device` → wrong node name.
+Expected: `FAILED (timeout) … the port works, but no valid answer came back`.
+That is the good outcome here: the port opens, permissions work, and TX goes out
+(TXD LED flickers). `FAILED (connect)` instead names what is wrong — missing
+device or missing permission (step 2).
 
 ### 5. Full verification with the inverter wired
 
@@ -170,18 +176,18 @@ save that comparison, it's the Phase 1.4 calibration record.
 | on | blink | blink | healthy polling — we're talking, inverter answers |
 | on | blink | dark | requests leave but nothing returns → **swap A+/B−** (the #1 cause), check slave ID on the HMI (System → Comms → Modbus SN), check baud 9600 8N1 |
 | on | dark | – | pvlogger isn't polling — check the service, not the cable |
-| on | blink | blink + all reads `crc`/`modbus` errors | adapter may echo its own TX → retry with `--local-echo` |
+| on | blink | blink, but every read is a `timeout` | answers arrive damaged, or the adapter echoes its own TX → check baud/parity, then retry with `--local-echo` |
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `PermissionError` opening port | not in `uucp` | §2 above |
-| `could not open … No such file` | wrong node / adapter unplugged | `dmesg`, use `/dev/deye-rs485` |
+| `FAILED (connect)` … no permission | not in `uucp` | §2 above |
+| `FAILED (connect)` … does not exist | wrong node / adapter unplugged | `sudo dmesg`, use `/dev/deye-rs485` |
 | every read times out | A/B swapped, wrong slave, wrong port on inverter | swap A+/B− first; confirm "Modbus" RJ45, not Meter/BMS |
-| RXD blinks, all CRC errors | TX echo from adapter | `--local-echo` flag |
+| RXD blinks, still all `timeout` | damaged frames (the Modbus library discards them silently) or TX echo | check `--baudrate`/`--parity`, then `--local-echo` |
 | intermittent timeouts | another master on the bus (Deye Cloud stick!) | only one master — PLAN.md §6; or long cable without termination |
-| works then dead | dongle re-enumerated | pvlogger retries `connect` every 5 s by design; check `dmesg` for USB resets |
+| works then dead | dongle re-enumerated | pvlogger retries `connect` every 5 s by design; check `sudo dmesg` for USB resets |
 | garbage/wrong values | baud/parity mismatch | `--baudrate 9600 --parity N --stopbits 1` are defaults; or off-by-one firmware → `--pdu-offset` |
 
 ## One master, full stop

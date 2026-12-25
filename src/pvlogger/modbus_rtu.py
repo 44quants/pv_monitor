@@ -16,7 +16,7 @@ import time
 from typing import Protocol
 
 from pymodbus.client import ModbusSerialClient
-from pymodbus.exceptions import ModbusException
+from pymodbus.exceptions import ConnectionException, ModbusException
 
 log = logging.getLogger("pvlogger.bus")
 
@@ -37,19 +37,20 @@ class BusError(Exception):
 
 
 def _classify(exc: Exception) -> str:
-    # pymodbus raises: ModbusIOException (timeout / no response),
-    # ExceptionResponse (slave sent exception code), CRC errors, ...
+    # pymodbus raises ModbusIOException (no valid response in time) and
+    # ConnectionException (port gone, e.g. dongle unplugged). It silently
+    # discards frames with a bad CRC, so line noise surfaces as "timeout".
     # Collapse to a small, label-safe set. Order matters: check the
     # specific names before the generic "exception" substring.
     if isinstance(exc, BusError):
         return exc.reason
+    if isinstance(exc, ConnectionException):
+        return "connect"
     name = type(exc).__name__.lower()
     if "timeout" in name:
         return "timeout"
     if name == "modbusioexception":  # "No response received ..."
         return "timeout"
-    if "crc" in name or "checksum" in name:
-        return "crc"
     if "exception" in name:
         return "exception_response"
     if isinstance(exc, ModbusException):

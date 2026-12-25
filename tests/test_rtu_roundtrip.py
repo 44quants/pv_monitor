@@ -50,3 +50,17 @@ def test_no_write_function_calls_available():
     reader_iface = [m for m in dir(ModbusRtuReader) if not m.startswith("_")]
     assert "read_range" in reader_iface
     assert not any(m.startswith("write") for m in reader_iface)
+
+
+def test_vanished_port_is_reported_as_connect():
+    """Dongle unplugged mid-run: must not be mistaken for an inverter answer."""
+    slave = SimSlave(registers={500: 2})
+    reader = ModbusRtuReader(slave.device, timeout_s=0.3, retries=0)
+    reader.connect()
+    slave.close()
+    with pytest.raises(BusError):
+        reader.read_range(500, 1)
+    with pytest.raises(BusError) as ei:
+        reader.read_range(500, 1)
+    assert ei.value.reason == "connect"
+    reader.close()

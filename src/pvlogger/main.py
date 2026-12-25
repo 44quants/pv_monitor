@@ -6,7 +6,8 @@ Usage:
   pvlogger serve --port /dev/ttyUSB0 --once   # one pass, print /metrics, exit
   pvlogger calibrate --port /dev/ttyUSB0 check
   pvlogger calibrate --port /dev/ttyUSB0 dump 0 64
-  pvlogger sim                                # fake inverter on a pty (demo/tests)
+  pvlogger demo                               # fake inverter + poller in one process
+  pvlogger sim                                # fake inverter alone, on a pty
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from opentelemetry.trace import StatusCode
 
 from . import __version__
 from .deye_sg05lp3 import (
@@ -68,6 +71,7 @@ class Poller:
         self._startup_interval = startup_interval
         self._stale_after = stale_after_failures
         self._consec: dict[str, int] = {Tier.HOT: 0, Tier.COLD: 0}
+        self._block_fails: dict[tuple[str, ReadRange], int] = {}
         self._reconnect = getattr(reader, "reconnect", None)
 
     # -- one tier ----------------------------------------------------------
@@ -80,6 +84,8 @@ class Poller:
             attributes={"pvlogger.tier": tier, "pvlogger.blocks": len(blocks)},
         ) as span:
             for b in blocks:
+                if STOP.is_set():  # a dead bus costs seconds per block;
+                    return False   # don't make `docker stop` wait for all of them
                 with self._tracer.start_as_current_span(
                     "deye.modbus.read",
                     attributes={
@@ -98,13 +104,19 @@ class Poller:
                                       tier, b.start, b.count)
                     else:
                         self._publish(tier, b, words)
+                        self._block_fails[tier, b] = 0
                         continue
                     ok = False
                     self._store.note_error(tier, reason)
                     read_span.set_attribute("pvlogger.error", reason)
+                    read_span.set_status(StatusCode.ERROR, reason)
+                    fails = self._block_fails.get((tier, b), 0) + 1
+                    self._block_fails[tier, b] = fails
+                    if fails == self._stale_after:
+                        self._drop(tier, b)
                     log.warning("%s: read(%d,%d) failed: %s", tier, b.start, b.count,
                                 reason)
-        span.set_attribute("pvlogger.ok", ok)
+            span.set_attribute("pvlogger.ok", ok)
         self._consec[tier] = 0 if ok else self._consec.get(tier, 0) + 1
         if ok:
             self._store.note_success(tier, time.monotonic() - t0)
@@ -126,6 +138,12 @@ class Poller:
             except Exception as exc:  # noqa: BLE001 — log & keep trying
                 log.error("reconnect failed: %r", exc)
         return ok
+
+    def _drop(self, tier: str, block: ReadRange) -> None:
+        """Withdraw a dead block's values so they can't pass for live data."""
+        for d in definitions_for(tier):
+            if block.start <= d.address < block.start + block.count:
+                self._store.drop(d.metric, d.labels)
 
     def _publish(self, tier: str, block: ReadRange, words: list[int]) -> None:
         """Write every def of `tier` covered by `block` into the store."""
@@ -273,16 +291,30 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         pdu_offset=args.pdu_offset,
         local_echo=args.local_echo,
     )
+    httpd = None
     try:
+        if not args.once:
+            # up before the serial port is: /healthz and pvlogger_up=0 must be
+            # reachable precisely when the dongle is missing
+            try:
+                httpd = serve_metrics(args.metrics_host, args.metrics_port, store)
+            except OSError as exc:
+                log.error("cannot listen on %s:%d: %s — is another pvlogger running? "
+                          "(use --metrics-port)", args.metrics_host, args.metrics_port, exc)
+                return 2
+            log.info("metrics on http://localhost:%d/metrics", args.metrics_port)
         # keep retrying the serial port — the dongle may appear late (udev)
         while True:
             try:
                 reader.connect()
                 break
             except BusError as exc:
+                if args.once:
+                    _explain(exc, args.port)
+                    return 2
                 log.error("%s — retrying in 5 s", exc)
                 if STOP.wait(5.0):
-                    return 2
+                    return 0
         poller = Poller(
             reader,
             store,
@@ -291,17 +323,15 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             cold_interval=args.cold,
             startup_interval=args.startup,
         )
-        httpd = serve_metrics(args.metrics_host, args.metrics_port, store)
-        try:
-            if args.once:
-                ok = poller.run_once()
-                sys.stdout.write(store.render().decode())
-                return 0 if ok else 1
-            poller.run_forever()
-        finally:
+        if args.once:
+            ok = poller.run_once()
+            sys.stdout.write(store.render().decode())
+            return 0 if ok else 1
+        poller.run_forever()
+    finally:
+        if httpd:
             httpd.shutdown()
             httpd.server_close()
-    finally:
         reader.close()
         shutdown_tracing()
     return 0
@@ -329,7 +359,41 @@ def _print_words(reader: Reader, start: int, count: int) -> None:
         i += 1
 
 
+def _explain(exc: BusError, port: str) -> None:
+    """Turn a bus failure into the next thing to try, instead of a traceback."""
+    if exc.reason == "connect":
+        if not os.path.exists(port):
+            hint = "that device does not exist — is the adapter plugged in? (ls /dev/ttyUSB*)"
+        elif not os.access(port, os.R_OK | os.W_OK):
+            hint = "no permission — run `sudo usermod -aG uucp $USER`, then log out and in"
+        else:
+            hint = "the port exists but could not be opened"
+    elif exc.reason == "timeout":
+        hint = (
+            "the port works, but no valid answer came back.\n"
+            "  - testing the adapter with nothing wired to it? this is the expected result\n"
+            "  - otherwise swap A+ and B-, then check: inverter powered, the RJ45 labelled\n"
+            "    \"Modbus\", slave id (HMI: Modbus SN), 9600 baud, no other bus master"
+        )
+    elif exc.reason == "exception_response":
+        hint = "the inverter answered but refused these registers (wiring is fine)"
+    else:
+        hint = "see docs/USB-RS485.md, Troubleshooting"
+    print(f"\nFAILED ({exc.reason}) on {port}: {hint}", file=sys.stderr)
+
+
 def _cmd_calibrate(args: argparse.Namespace) -> int:
+    if args.mode == "dump" and not 1 <= args.count <= 125:
+        print("dump: count must be 1..125 (Modbus limit per request)", file=sys.stderr)
+        return 2
+    try:
+        return _calibrate(args)
+    except BusError as exc:
+        _explain(exc, args.port)
+        return 1
+
+
+def _calibrate(args: argparse.Namespace) -> int:
     with ModbusRtuReader(
         args.port,
         slave_id=args.slave,
@@ -356,7 +420,8 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
         print(f"device type      : 0x{dev:04X} (expect 0x{EXPECTED_DEVICE_TYPE:04X}) "
               f"{'OK' if dev == EXPECTED_DEVICE_TYPE else 'MISMATCH — wrong family map?'}")
         state = {0: "standby", 1: "self-check", 2: "normal", 3: "ALARM", 4: "FAULT"}
-        print(f"run state        : {rd(500)} ({state.get(rd(500), '?')})")
+        run = rd(500)
+        print(f"run state        : {run} ({state.get(run, '?')})")
         print(f"PV1 power        : {rd(672):.0f} W   [HMI: PV1 watts]")
         print(f"PV2 power        : {rd(673):.0f} W   [HMI: PV2 watts]")
         print(f"battery SOC      : {rd(588)} %    [HMI: battery SOC]")
@@ -373,10 +438,23 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_demo(args: argparse.Namespace) -> int:
+    """Fake inverter and real poller in one process, joined by a real pty."""
+    from .sim import DEMO_REGISTERS, DemoDay, SimSlave
+
+    with SimSlave(dict(DEMO_REGISTERS), tick=DemoDay(args.day_seconds)) as sim:
+        log.info("DEMO: simulated inverter on %s, one day every %g s",
+                 sim.device, args.day_seconds)
+        return main(["--log-level", args.log_level, "serve", "--port", sim.device,
+                     "--hot", "5", "--cold", "10",
+                     "--metrics-port", str(args.metrics_port)])
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="pvlogger", description=__doc__,
                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--log-level", default="INFO")
+    p.add_argument("--log-level", default="INFO", type=str.upper,
+                   choices=("DEBUG", "INFO", "WARNING", "ERROR"))
     sub = p.add_subparsers(dest="cmd")
 
     def common(sp: argparse.ArgumentParser) -> None:
@@ -390,9 +468,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="add to every PDU address if the firmware is off-by-one (do not guess)")
         sp.add_argument("--local-echo", action="store_true",
                         help="USB-RS485 adapter echoes transmitted bytes back (try if "
-                             "every frame fails CRC while the RXD LED blinks)")
+                             "reads time out although the RXD LED blinks)")
 
-    s = sub.add_parser("serve", help="run the poller (default)")
+    s = sub.add_parser("serve", help="run the poller")
     common(s)
     s.add_argument("--hot", type=float, default=5.0, help="hot-tier interval seconds")
     s.add_argument("--cold", type=float, default=60.0, help="cold-tier interval seconds")
@@ -421,10 +499,21 @@ def main(argv: list[str] | None = None) -> int:
     si.add_argument("--slave", type=int, default=1)
     si.add_argument("--static", action="store_true",
                     help="freeze the demo registers (no sun-curve animation)")
+    dm = sub.add_parser(
+        "demo", help="simulated inverter + poller in one process, no hardware needed")
+    for sp in (si, dm):
+        sp.add_argument("--day-seconds", type=float, default=1440.0,
+                        help="length of one simulated day (default 1440: 1 s = 1 min)")
+    dm.add_argument("--metrics-port", type=int, default=9999)
 
     args = p.parse_args(argv)
-    logging.basicConfig(level=args.log_level.upper(),
+    logging.basicConfig(level=args.log_level,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.log_level != "DEBUG":
+        # every failure is already reported by us, once and classified
+        logging.getLogger("pymodbus").setLevel(logging.CRITICAL)
+    if args.cmd == "demo":
+        return _cmd_demo(args)
     if args.cmd == "serve":
         return _cmd_serve(args)
     if args.cmd == "calibrate":
@@ -432,7 +521,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "sim":
         from .sim import run_sim
 
-        return run_sim(slave_id=args.slave, static=args.static)
+        return run_sim(slave_id=args.slave, static=args.static,
+                       day_seconds=args.day_seconds)
     p.print_help()
     return 2
 

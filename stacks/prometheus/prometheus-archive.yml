@@ -1,25 +1,29 @@
-# prometheus-archive — permanent store for the daily aggregates.
+# prometheus-archive — permanent energy history.
 #
-# The main Prometheus drops series after 90d; the `*_day` recording rules are
-# what power year-over-year panels (PLAN.md OQ4), so they are federated here and
-# kept ~forever (a handful of series — storage cost is negligible).
+# The main Prometheus drops samples after 90 days. The inverter's lifetime energy
+# counters are federated here and kept ~forever; the "Energy history" dashboard
+# derives every day, month and year from them. Lifetime counters rather than the
+# inverter's "today" counters because they never reset: a day is simply the
+# difference between two readings, which stays right when the inverter clock is
+# off, across DST changes, and when the logger was down for a while.
 
 global:
-  scrape_interval: 60s        # daily rules eval every 15 min; 60 s is ample
+  scrape_interval: 60s
   evaluation_interval: 60s
 
 storage:
   tsdb:
     retention:
-      time: 10y               # effectively permanent; ~9 series × 96 pts/day
+      time: 10y               # effectively permanent; 7 series, a few MB a year
 
 scrape_configs:
-  - job_name: daily-federation
+  - job_name: energy-federation
     metrics_path: /federate
-    honor_labels: true        # keep the recorded names as-is (no exported_* prefix)
-    honor_timestamps: true    # keep the recording-rule timestamps
+    honor_labels: true        # keep the original job/instance labels
+    honor_timestamps: true
     params:
       "match[]":
-        - '{__name__=~".+_day"}'
+        - '{__name__=~"deye_.+_energy_kwh_total"}'
+        - deye_battery_soc_percent
     static_configs:
       - targets: ["prometheus:9090"]

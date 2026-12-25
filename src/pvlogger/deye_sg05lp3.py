@@ -1,7 +1,8 @@
 """Deye three-phase low-voltage hybrid inverter — read-only register map.
 
 Family: SUN-5/6/8/10/12K-SG04LP3 / SG05LP3 (device type 0x0500).
-Verified against: this installation's Deye SUN-10K-SG05LP3-EU-SM2.
+Target: Deye SUN-10K-SG05LP3-EU-SM2. Decodes are cross-checked against the sources
+below; the on-site HMI comparison (PLAN.md Phase 1.4) is still to be done.
 
 Sources (cross-checked 2026-11):
   * Deye "MODBUS RTU three-phase energy storage" protocol (holding registers, FC03 read)
@@ -74,7 +75,8 @@ def decode_register(raw_words: list[int], reg: RegisterDef) -> float:
         raw = raw_words[0] | (raw_words[1] << 16)
         if reg.signed and raw >= 1 << 31:
             raw -= 1 << 32
-    return (raw + reg.offset) * reg.scale
+    # round away binary float noise (655377 * 0.1 = 65537.700000000004)
+    return round((raw + reg.offset) * reg.scale, 4)
 
 
 def _r(metric: str, address: int, **kw) -> RegisterDef:
@@ -148,10 +150,10 @@ COLD: list[RegisterDef] = [
     _r("deye_battery_charge_energy_kwh_today", 514, tier=Tier.COLD, scale=0.1, unit="kWh"),
     _r("deye_battery_discharge_energy_kwh_today", 515, tier=Tier.COLD, scale=0.1, unit="kWh"),
     _r("deye_grid_import_energy_kwh_today", 520, tier=Tier.COLD, scale=0.1, unit="kWh"),
-    _r("deye_grid_export_energy_kwh_today", 521, tier=Tier.COLD, scale=0.1, unit="kWH"),
+    _r("deye_grid_export_energy_kwh_today", 521, tier=Tier.COLD, scale=0.1, unit="kWh"),
     _r("deye_load_energy_kwh_today", 526, tier=Tier.COLD, scale=0.1, unit="kWh"),
     _r("deye_production_energy_kwh_today", 501, tier=Tier.COLD, scale=0.1, unit="kWh",
-       description="inverter-reported daily energy production (mirrors PV today)"),
+       description="inverter-reported daily AC generation"),
     # lifetime energy totals — 32-bit, low word first
     _r("deye_pv_energy_kwh_total", 534, tier=Tier.COLD, count=2, scale=0.1, unit="kWh"),
     _r("deye_battery_charge_energy_kwh_total", 516, tier=Tier.COLD, count=2, scale=0.1, unit="kWh"),

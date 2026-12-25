@@ -1,0 +1,942 @@
+{
+  "uid": "pv-history",
+  "title": "PV · Energy history",
+  "description": "Daily, monthly and yearly energy from the permanent archive.",
+  "tags": [
+    "pv"
+  ],
+  "timezone": "browser",
+  "refresh": "5m",
+  "editable": true,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "schemaVersion": 41,
+  "version": 1,
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Overview",
+      "url": "/d/pv-overview",
+      "icon": "dashboard",
+      "tooltip": "",
+      "tags": [],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Details",
+      "url": "/d/pv-details",
+      "icon": "dashboard",
+      "tooltip": "",
+      "tags": [],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Energy history",
+      "url": "/d/pv-history",
+      "icon": "dashboard",
+      "tooltip": "",
+      "tags": [],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "System health",
+      "url": "/d/pv-system",
+      "icon": "dashboard",
+      "tooltip": "",
+      "tags": [],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Solar",
+      "description": "Total over the selected time range.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(max_over_time(deye_pv_energy_kwh_total[$__range])) - min(min_over_time(deye_pv_energy_kwh_total[$__range])))",
+          "legendFormat": "__auto",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: kWh",
+          "noValue": "–",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#d28e05"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "House",
+      "description": "Total over the selected time range.",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(max_over_time(deye_load_energy_kwh_total[$__range])) - min(min_over_time(deye_load_energy_kwh_total[$__range])))",
+          "legendFormat": "__auto",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: kWh",
+          "noValue": "–",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Imported",
+      "description": "Total over the selected time range.",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(max_over_time(deye_grid_import_energy_kwh_total[$__range])) - min(min_over_time(deye_grid_import_energy_kwh_total[$__range])))",
+          "legendFormat": "__auto",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: kWh",
+          "noValue": "–",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#e24d8b"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Exported",
+      "description": "Total over the selected time range.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max(max_over_time(deye_grid_export_energy_kwh_total[$__range])) - min(min_over_time(deye_grid_export_energy_kwh_total[$__range])))",
+          "legendFormat": "__auto",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: kWh",
+          "noValue": "–",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#e24d8b"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Self-sufficiency",
+      "description": "Share of house consumption that did not come from the grid.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(100 * (1 - (max(max_over_time(deye_grid_import_energy_kwh_total[$__range])) - min(min_over_time(deye_grid_import_energy_kwh_total[$__range]))) / ((max(max_over_time(deye_load_energy_kwh_total[$__range])) - min(min_over_time(deye_load_energy_kwh_total[$__range]))) > 0)), 0)",
+          "legendFormat": "__auto",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "–",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#9c9c9c"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Solar vs. a year earlier",
+      "description": "Same period one year before. Empty until the whole earlier period was recorded.",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * ((max(max_over_time(deye_pv_energy_kwh_total[$__range])) - min(min_over_time(deye_pv_energy_kwh_total[$__range]))) / ((max(max_over_time(deye_pv_energy_kwh_total[$__range] offset 365d)) - min(min_over_time(deye_pv_energy_kwh_total[$__range] offset 365d))) > 0) - 1) and max(last_over_time(deye_pv_energy_kwh_total[2d] @ ${__from:date:seconds} offset 365d))",
+          "legendFormat": "__auto",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "–",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#9c9c9c"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Solar per day",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(max(last_over_time(deye_pv_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_pv_energy_kwh_total[7d])) or max(min_over_time(deye_pv_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "Solar",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "barWidthFactor": 0.7,
+            "axisSoftMin": 0
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Solar"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "maxDataPoints": 4000
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "House consumption per day",
+      "description": "Own energy = solar and battery. Grid energy used to charge the battery counts as \"From grid\".",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(clamp_min(max(last_over_time(deye_load_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_load_energy_kwh_total[7d])) or max(min_over_time(deye_load_energy_kwh_total[1d] offset -1d))), 0) - clamp_min(max(last_over_time(deye_grid_import_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_grid_import_energy_kwh_total[7d])) or max(min_over_time(deye_grid_import_energy_kwh_total[1d] offset -1d))), 0), 0)",
+          "legendFormat": "Own energy",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        },
+        {
+          "refId": "B",
+          "expr": "clamp_min(max(last_over_time(deye_grid_import_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_grid_import_energy_kwh_total[7d])) or max(min_over_time(deye_grid_import_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "From grid",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barWidthFactor": 0.7,
+            "axisSoftMin": 0
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Own energy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "From grid"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "maxDataPoints": 4000
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Grid per day",
+      "description": "Exports are drawn below zero.",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(max(last_over_time(deye_grid_import_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_grid_import_energy_kwh_total[7d])) or max(min_over_time(deye_grid_import_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "Imported",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        },
+        {
+          "refId": "B",
+          "expr": "-clamp_min(max(last_over_time(deye_grid_export_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_grid_export_energy_kwh_total[7d])) or max(min_over_time(deye_grid_export_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "Exported",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barWidthFactor": 0.7,
+            "axisSoftMin": 0
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Imported"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Exported"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f3a5c5"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "maxDataPoints": 4000
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Battery per day",
+      "description": "Charging is drawn below zero.",
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(max(last_over_time(deye_battery_discharge_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_battery_discharge_energy_kwh_total[7d])) or max(min_over_time(deye_battery_discharge_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "Discharged",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        },
+        {
+          "refId": "B",
+          "expr": "-clamp_min(max(last_over_time(deye_battery_charge_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_battery_charge_energy_kwh_total[7d])) or max(min_over_time(deye_battery_charge_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "Charged",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 80,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barWidthFactor": 0.7,
+            "axisSoftMin": 0
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Discharged"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Charged"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fdccf"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "maxDataPoints": 4000
+    },
+    {
+      "id": 11,
+      "type": "barchart",
+      "title": "Solar per month, compared with a year earlier",
+      "description": "Always shows the last 12 months, whatever time range is selected. The first and last month are partial.",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-archive"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(max(last_over_time(deye_pv_energy_kwh_total[1d] offset -1d)) - (max(last_over_time(deye_pv_energy_kwh_total[7d])) or max(min_over_time(deye_pv_energy_kwh_total[1d] offset -1d))), 0)",
+          "legendFormat": "This year",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        },
+        {
+          "refId": "B",
+          "expr": "clamp_min(max(last_over_time(deye_pv_energy_kwh_total[1d] offset 364d)) - (max(last_over_time(deye_pv_energy_kwh_total[7d] offset 365d)) or max(min_over_time(deye_pv_energy_kwh_total[1d] offset 364d))), 0)",
+          "legendFormat": "Year earlier",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-archive"
+          },
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "decimals": 0,
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "This year (sum)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "This year"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Year earlier (sum)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9c9c9c"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Year earlier"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "Time",
+        "orientation": "vertical",
+        "showValue": "auto",
+        "groupWidth": 0.7,
+        "barWidth": 0.95,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "maxDataPoints": 4000,
+      "timeFrom": "1y",
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "Time",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "formatTime",
+          "options": {
+            "timeField": "Time",
+            "outputFormat": "YYYY-MM",
+            "useTimezone": true
+          }
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Time": {
+                "operation": "groupby",
+                "aggregations": []
+              },
+              "This year": {
+                "operation": "aggregate",
+                "aggregations": [
+                  "sum"
+                ]
+              },
+              "Year earlier": {
+                "operation": "aggregate",
+                "aggregations": [
+                  "sum"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
