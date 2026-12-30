@@ -147,6 +147,8 @@ On iOS, self-hosted ntfy delivers instantly only with extra setup, see the
 | **Energy history** | Per day and month, self-sufficiency, comparison with last year |
 | **System health** | Is the monitoring itself healthy? Failed reads, alerts, disk |
 
+![Details dashboard with simulated data](docs/img/details.png)
+
 Signs: battery **+** discharging / **−** charging, grid **+** importing / **−** exporting.
 When the inverter stops answering, values disappear and the overview says "No data";
 old readings are never shown as live.
