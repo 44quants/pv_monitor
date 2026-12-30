@@ -1,11 +1,11 @@
 # USB↔RS485 adapter — Waveshare "USB TO RS485"
 
 The bus-side hardware for `pvlogger`. This document covers wiring to the
-inverter, Linux setup on the Omarchy laptop, and troubleshooting.
+inverter, Linux setup, and troubleshooting.
 
 Source: <https://www.waveshare.com/wiki/USB_TO_RS485>
 
-## When the adapter arrives — checklist
+## Checklist
 
 ```sh
 # 1. permissions (once, then log out/in)
@@ -50,7 +50,7 @@ the bottom.
 The Deye SM2 chassis has several RJ45 sockets. Use **only** the one labelled
 **"Modbus"** (remote monitoring). Do **not** use `Meter-485` (inverter is the
 master to the CT meter) or `BMS-485/CAN` (inverter is the master to the
-battery) — see PLAN.md §2.1. The sockets look identical but are wired
+battery). The sockets look identical but are wired
 differently: on `Meter-485` pin 3 carries **+5 V**, on `BMS` pin 4 is a CAN
 line. Read the label twice before plugging in.
 
@@ -102,7 +102,7 @@ connected.
   the inverter off, but low-voltage signal work only: you are touching the
   comms compartment, never the AC section.
 
-## Laptop setup (Arch / Omarchy)
+## Linux setup (Arch; on Debian and Ubuntu the group is `dialout`)
 
 ### 1. Identify the device
 
@@ -166,7 +166,7 @@ device or missing permission (step 2).
 ```
 
 Expect `device type : 0x0500 … OK` and values matching the inverter's HMI —
-save that comparison, it's the Phase 1.4 calibration record.
+keep that comparison.
 
 ## LED cheat sheet
 
@@ -186,13 +186,13 @@ save that comparison, it's the Phase 1.4 calibration record.
 | `FAILED (connect)` … does not exist | wrong node / adapter unplugged | `sudo dmesg`, use `/dev/deye-rs485` |
 | every read times out | A/B swapped, wrong slave, wrong port on inverter | swap A+/B− first; confirm "Modbus" RJ45, not Meter/BMS |
 | RXD blinks, still all `timeout` | damaged frames (the Modbus library discards them silently) or TX echo | check `--baudrate`/`--parity`, then `--local-echo` |
-| intermittent timeouts | another master on the bus (Deye Cloud stick!) | only one master — PLAN.md §6; or long cable without termination |
+| intermittent timeouts | another master on the bus (Deye Cloud stick!) | only one master, see below; or long cable without termination |
 | works then dead | dongle re-enumerated | pvlogger retries `connect` every 5 s by design; check `sudo dmesg` for USB resets |
 | garbage/wrong values | baud/parity mismatch | `--baudrate 9600 --parity N --stopbits 1` are defaults; or off-by-one firmware → `--pdu-offset` |
 
 ## One master, full stop
 
 The Deye Cloud logger stick is also an RS485 master. Two masters on one bus =
-collisions and garbage for both. While the stick is installed, do not run
-pvlogger on the same port — the coexistence test (PLAN.md Phase 1.5) uses it on
-a *different* port, never shared.
+collisions and garbage for both. While the stick is installed, never run pvlogger on
+the same port. Whether the stick and pvlogger work side by side on different ports has
+not been tested yet.

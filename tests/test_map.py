@@ -126,7 +126,7 @@ def test_plan_blocks_custom_gap():
 
 
 def test_no_writable_register_ranges_present():
-    """Guardrail (PLAN.md §6): the map must never include known control registers."""
+    """Guardrail (docs/DESIGN.md): the map must never include known control registers."""
     dangerous = {80, 102, 108, 109, 111, 115, 116, 117, 128, 129, 130, 133, 142,
                  143, 145, 146, *range(148, 178), *range(98, 104), 340, 77}
     # ...except the *read-only mirror* we deliberately keep: 108,109,111,142,143

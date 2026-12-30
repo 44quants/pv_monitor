@@ -2,7 +2,7 @@
 
 Family: SUN-5/6/8/10/12K-SG04LP3 / SG05LP3 (device type 0x0500).
 Target: Deye SUN-10K-SG05LP3-EU-SM2. Decodes are cross-checked against the sources
-below; the on-site HMI comparison (PLAN.md Phase 1.4) is still to be done.
+below; the comparison with a real inverter's own screen is still to be done.
 
 Sources (cross-checked 2026-11):
   * Deye "MODBUS RTU three-phase energy storage" protocol (holding registers, FC03 read)
@@ -16,8 +16,8 @@ Conventions:
     (If a firmware variant turns out to be off-by-one, use --pdu-offset at the
     CLI; do NOT renumber the map by hand.)
   * Function codes: FC03 (read holding registers) ONLY. This file contains no
-    writable control registers on purpose (see PLAN.md §6 "accidental inverter
-    control" risk).
+    writable control registers on purpose (see docs/DESIGN.md, "Read-only on
+    the bus").
   * 32-bit values: two words, LOW word at the base address (Deye little-endian
     word order) — decode with decode_register().
   * Signed values are two's complement.

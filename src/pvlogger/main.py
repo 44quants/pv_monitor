@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from opentelemetry.trace import StatusCode
 
-from . import __version__
+from . import SOURCE_URL, __version__
 from .deye_sg05lp3 import (
     MODEL,
     EXPECTED_DEVICE_TYPE,
@@ -234,6 +234,14 @@ class Poller:
 
 # ------------------------------------------------------------- metrics server
 
+# The AGPL asks modified versions to offer their source to network users:
+# if you change pvlogger and let others reach it, point SOURCE_URL at your code.
+_INDEX = (
+    f"pvlogger {__version__}\n\n/metrics   Prometheus metrics\n/healthz   status\n\n"
+    f"Free software, AGPL-3.0-or-later. Source: {SOURCE_URL}\n"
+).encode()
+
+
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 — http.server API
         store: MetricStore = self.server.store  # type: ignore[attr-defined]
@@ -253,6 +261,8 @@ class _Handler(BaseHTTPRequestHandler):
                 }
             ).encode()
             self._reply(200, "application/json", body)
+        elif self.path == "/":
+            self._reply(200, "text/plain; charset=utf-8", _INDEX)
         else:
             self._reply(404, "text/plain", b"not found\n")
 
@@ -434,7 +444,7 @@ def _calibrate(args: argparse.Namespace) -> int:
         words = reader.read_range(SERIAL_ADDRESS, SERIAL_WORDS)
         serial = b"".join(w.to_bytes(2, "big") for w in words).decode("ascii", "replace").strip("\x00 ")
         print(f"serial           : {serial or 'unreadable'}")
-        print("Save this output (or screenshot the HMI) as the calibration record (PLAN.md Phase 1.4).")
+        print("Save this output (or screenshot the HMI).")
     return 0
 
 

@@ -1,48 +1,60 @@
 # pv_monitor
 
-Self-hosted telemetry for the home PV system — **100% local, zero cloud**:
+**See what your Deye solar inverter is doing, on your own computer, without the cloud.**
 
-| Piece | What it is |
-|---|---|
-| Inverter | Deye SUN-10K-SG05LP3-EU-SM2 (3-phase hybrid, SG05LP3 register map) |
-| Battery | Felicity Solar FLA48230-EU (11.8 kWh LFP — battery data via inverter Modbus map) |
-| Logger | `pvlogger` — Modbus **RTU read-only (FC03)** logger → Prometheus metrics + OpenTelemetry traces |
-| Stack | Prometheus (alerts + 90d retention), prometheus-archive (permanent energy history via federation), Grafana, Jaeger (poll traces), Alertmanager → ntfy push, node-exporter |
+pv_monitor reads a Deye three-phase hybrid inverter over a cable and shows solar, battery,
+grid and house power in Grafana. It keeps your energy history for years and sends alerts to
+your phone. Nothing leaves your network.
 
-**Start here:** [see it running in 5 minutes](#try-it-with-zero-hardware) (no hardware) ·
-[connect the real inverter](#connect-the-real-inverter) ·
+![Overview dashboard with simulated data](docs/img/overview.png)
+
+<sub>Simulated data from the built-in demo.</sub>
+
+> **Status: early.** Everything is tested against a simulated inverter, **not yet against a
+> real one**. The logger only reads and cannot change inverter settings. If you try it on
+> real hardware, please [report how it went](https://github.com/44quants/pv_monitor/issues),
+> and remove your inverter's serial number from anything you post.
+
+**Start here:** [try the demo](#try-it-with-zero-hardware) (no hardware needed) ·
+[connect a real inverter](#connect-the-real-inverter) ·
 [something is wrong](#troubleshooting)
 
-Design principles (see `PLAN.md`):
-- **Read-only on the bus** — the project cannot accidentally toggle inverter settings;
-  no `write*` path exists in the logger.
-- **Open standards only** — Modbus RTU, Prometheus, OTel/OTLP; every component is
-  self-hosted and replaceable.
-- **Tested** — decode vectors, an in-memory fake, and a real Modbus RTU slave on a pty;
-  `pvlogger serve`/`calibrate` are covered end-to-end.
+## What you get
 
-## Repository layout
+- **Four dashboards:** live overview, details, energy history and system health
+- **History that stays:** 90 days of detail, and energy per day, month and year for 10 years
+- **Phone alerts** through your own [ntfy](https://ntfy.sh) server: faults, overheating,
+  low battery, lost connection, full disk
+- **Honest gaps:** when the inverter stops answering you see "No data", never old values
+- **Open standards:** Modbus RTU, Prometheus, Grafana and OpenTelemetry, so every part can be
+  replaced
 
-```
-src/pvlogger/          the logger (map, transport, poller, metrics, tracing, CLI, sim)
-tests/                 unit + integration + e2e (fake inverter over a pty)
-                       + tests/harness_stack.py: real Prometheus+Alertmanager e2e
-stacks/                docker compose: prometheus ×2, grafana, jaeger,
-                       alertmanager, ntfy, node-exporter
-docs/USB-RS485.md      adapter, wiring to the inverter, Linux setup, LED cheat sheet
-PLAN.md                the approved plan (phases, risks, sources)
-```
+## Will it work with my inverter?
+
+| Inverter | Expectation |
+|---|---|
+| Deye SUN-10K-SG05LP3-EU-SM2 | The model it was written for |
+| Other Deye SG04LP3 and SG05LP3 three-phase low-voltage models, 5 to 12 kW | Should share the same registers, untested |
+| Single-phase, high-voltage or other brands | No, their registers differ |
+
+`pvlogger calibrate check` reads the device type and tells you whether it matches.
+Battery data comes through the inverter, so the battery's brand shouldn't matter.
+
+You need a Linux computer that stays on, Docker with the compose and buildx plugins, and for
+real data a USB-RS485 adapter and a network cable. Python 3.11+ and
+[uv](https://docs.astral.sh/uv/) are needed for the command-line tool.
 
 ## Try it with zero hardware
 
-The complete stack against a simulated inverter. You need Docker with the compose
-and buildx plugins (Arch: `sudo pacman -S docker docker-compose docker-buildx`):
+The complete stack against a simulated inverter. On Arch, install Docker with
+`sudo pacman -S docker docker-compose docker-buildx`.
 
 ```sh
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"      # once, then log out and in
 
-cd stacks
+git clone https://github.com/44quants/pv_monitor.git
+cd pv_monitor/stacks
 cp .env.example .env                 # set GRAFANA_ADMIN_PASSWORD
 docker compose -f docker-compose.demo.yml up -d --build
 ```
@@ -68,6 +80,11 @@ uv venv .venv && uv pip install -e ".[dev]"          # once, in the repo root
 
 ## Connect the real inverter
 
+> **Safety.** The Modbus cable carries only low-voltage signals, but the inverter cabinet
+> contains mains voltage and battery power. Touch only the communication compartment. If you
+> aren't sure, ask an electrician. Run **one** Modbus master per port, see the
+> [wiring guide](docs/USB-RS485.md#one-master-full-stop).
+
 ### 1. Wire it
 Follow **[`docs/USB-RS485.md`](docs/USB-RS485.md)**. In short: Waveshare "USB TO RS485",
 a cut CAT5 cable in the inverter's RJ45 labelled **"Modbus"** (not BMS, not Meter-485),
@@ -80,7 +97,7 @@ uv venv .venv && uv pip install -e ".[dev]"                      # once
 ```
 Expected: `device type : 0x0500 … OK`, and PV/battery/grid values that match the
 inverter's **own screen**. Pay attention to the two signs it asks you to confirm
-(battery and grid). Save the output as the calibration record (PLAN.md Phase 1.4).
+(battery and grid).
 
 If it prints `FAILED (…)`, the message says what to try next.
 
@@ -103,6 +120,10 @@ alert then fires after 3 minutes, as it should.
 | Alertmanager | `http://localhost:9093` | this machine |
 | Jaeger, one trace per poll | `http://localhost:16686` | this machine |
 | Logger | `http://localhost:9999/healthz` and `/metrics` | this machine |
+
+**Keep it inside your home network.** ntfy has no login, so anyone on your network can read
+and send alerts. Never forward these ports to the internet; use a VPN such as WireGuard for
+access from outside.
 
 Traces are off by default; set `OTLP_ENDPOINT=http://jaeger:4317` in `stacks/.env`.
 
@@ -204,6 +225,8 @@ exported while it holds a real reading.
 
 ## Development
 
+How it is built and why: [docs/DESIGN.md](docs/DESIGN.md).
+
 ```sh
 uv venv .venv && uv pip install -e ".[dev]"
 .venv/bin/python -m pytest tests/            # unit + e2e: decode, map, poller, RTU-on-pty, configs
@@ -224,30 +247,29 @@ Key files:
 - `src/pvlogger/sim.py` — fake Deye inverter on a pty (used by tests AND
   `pvlogger sim`; animated by `DemoDay`, energy-balanced).
 
-## Safety rules (non-negotiable)
-- RS485 work is low-voltage signal work, but the inverter cabinet contains mains:
-  only touch the comms compartment, never the AC section.
-- **Never run a second master** on the bus while another logger is polling
-  (Deye Cloud stick included). One master, full stop — see PLAN.md §6 risk table.
-- Writes to the inverter (Phase 5, optional) are a separate, explicit decision;
-  the current codebase cannot write.
+## Not tested yet
 
-## Status
+- a real inverter, and the Deye Cloud stick connected at the same time
+- the Docker engine itself: the full stack ran on podman with Docker Compose
+- alerts on a real phone
 
-**Tested:** the whole stack against the simulated inverter, including the `hardware`
-profile with a simulated serial device, an outage with its alert, and the energy history
-against a year of known data. That ran on podman with Docker Compose.
-**Not tested yet:** the real inverter, the Docker engine itself, and a real phone.
+## Support
 
-- [x] Plan approved (v1.2, laptop-first) — `PLAN.md`
-- [x] Logger core: map, transport, poller, metrics, tracing, CLI, tests (Phase 2)
-- [x] Stack scaffolding: compose, prometheus rules/alerts, grafana provisioning,
-      first dashboard (Phase 3 base)
-- [x] Dashboards: overview, details, energy history, system health
-- [x] Harness verified without hardware: pytest suite + `pvlogger sim` +
-      `tests/harness_stack.py` (real Prometheus + Alertmanager → webhook)
-- [x] All containers run together against the simulated inverter
-- [ ] Phase 1: USB-RS485 + wiring + HMI calibration against the real inverter
-- [ ] Phase 1.5: Deye-Cloud coexistence week
-- [ ] Phase 3: check the dashboards against real data
-- [ ] Phase 4: hardening (backups, firewall, host graduation Pi decision)
+This is a personal project, and **support is best effort**: I read issues when I have time,
+and can't promise answers, fixes or dates. Bug reports, test results from real inverters and
+pull requests are welcome.
+
+It comes without any warranty. You connect it to your inverter at your own risk. The project
+isn't affiliated with Deye or any other manufacturer named here.
+
+## Licence
+
+Copyright (C) 2026 Krzysztof Suchcicki
+
+[GNU AGPL, version 3 or later](LICENSE). You may use, change and share it. If you distribute a
+modified version, or let others use one over a network, offer them its source code under the
+same licence.
+
+The projects that helped with the register map are credited in
+[docs/DESIGN.md](docs/DESIGN.md#sources). Part of
+[44quants](https://github.com/44quants).

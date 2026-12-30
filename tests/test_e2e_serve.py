@@ -136,6 +136,8 @@ def test_healthz_endpoint():
                     assert b'"ok": true' in body
                     assert b'"telemetry_up": true' in body
                     assert b'"last_poll_success_age_s"' in body
+                with urllib.request.urlopen(URL + "/", timeout=1) as r:
+                    assert b"Source: https://github.com/44quants/pv_monitor" in r.read()
                     ok = True
                     break
             except Exception:  # noqa: BLE001

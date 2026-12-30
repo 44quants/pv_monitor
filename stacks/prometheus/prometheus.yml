@@ -2,8 +2,7 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
-# v3-style retention: detailed telemetry kept 90 days (PLAN.md OQ4 requires
-# ≥30d). The permanent energy history lives in prometheus-archive — there is no
+# v3-style retention: detailed telemetry kept 90 days. The permanent energy history lives in prometheus-archive — there is no
 # per-series retention in Prometheus, so those series are federated there.
 storage:
   tsdb:

@@ -1,7 +1,7 @@
 """Decode vectors — the correctness contract for the register map.
 
 These values are synthetic but shaped exactly like Deye's wire format
-(word order, offsets, sign conventions) and match PLAN.md §2.1.
+(word order, offsets, sign conventions) and match docs/DESIGN.md.
 """
 
 import pytest

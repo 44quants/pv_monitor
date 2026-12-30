@@ -2,6 +2,11 @@
 name = "pvlogger"
 version = "0.1.0"
 description = "Self-hosted Modbus RTU logger for Deye SUN-10K-SG05LP3: Prometheus metrics + OpenTelemetry traces"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Krzysztof Suchcicki" }]
+keywords = ["deye", "photovoltaics", "modbus", "prometheus", "grafana", "opentelemetry"]
 requires-python = ">=3.11"
 dependencies = [
     "pymodbus>=3.10,<4",   # 3.10 introduced the device_id argument
@@ -17,6 +22,9 @@ dev = [
     "pytest>=8",
     "pyyaml>=6",   # tests/test_stacks.py reads the compose + prometheus configs
 ]
+
+[project.urls]
+Source = "https://github.com/44quants/pv_monitor"
 
 [project.scripts]
 pvlogger = "pvlogger.main:main"

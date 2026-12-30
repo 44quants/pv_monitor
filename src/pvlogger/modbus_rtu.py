@@ -1,6 +1,6 @@
 """Read-only Modbus RTU master for the Deye inverter bus.
 
-Design rules (PLAN.md §6, risk "accidental inverter control"):
+Design rules (docs/DESIGN.md, "Read-only on the bus"):
   * FC03 (read holding registers) is the ONLY function code ever sent.
     pymodbus is only touched through read_range(); no write* call exists here.
   * Reconnects the serial link after repeated failures (bus/power hiccup).
