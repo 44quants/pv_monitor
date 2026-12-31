@@ -274,4 +274,4 @@ same licence.
 
 The projects that helped with the register map are credited in
 [docs/DESIGN.md](docs/DESIGN.md#sources). Part of
-[44quants](https://github.com/44quants).
+[44quants](https://44quants.com).
